@@ -59,6 +59,11 @@ const BOUNDS_OPTIONS: Option<StudyScheme['bounds']>[] = [
   { value: 'custom', label: 'Custom (-10 to 80 °F)' },
   { value: 'custom2', label: 'Custom 2 (10 to 70 °F)' },
 ];
+const BASEMAP_OPTIONS: Option<'theme' | 'light' | 'dark'>[] = [
+  { value: 'theme', label: 'Follow app theme' },
+  { value: 'light', label: 'Light' },
+  { value: 'dark', label: 'Dark' },
+];
 const DISTRIBUTION_OPTIONS: Option<'on' | 'off'>[] = [
   { value: 'off', label: 'Off (linear)' },
   { value: 'on', label: 'On (equal-area)' },
@@ -139,6 +144,9 @@ export default function StudyDebugPage() {
     'colormap',
   );
   const [units, setUnits] = React.useState<'imperial' | 'metric'>('imperial');
+  const [basemap, setBasemap] = React.useState<'theme' | 'light' | 'dark'>(
+    'theme',
+  );
   const [variableId, setVariableId] = React.useState(VARIABLE_OPTIONS[0].value);
   const [species, setSpecies] = React.useState<ParentTaxonSelection | null>(
     DEFAULT_SPECIES,
@@ -241,6 +249,12 @@ export default function StudyDebugPage() {
             onChange={setLegendRange}
           />
           <OptionRow
+            title='Basemap (the study uses dark for temperature and snow)'
+            options={BASEMAP_OPTIONS}
+            value={basemap}
+            onChange={setBasemap}
+          />
+          <OptionRow
             title='Units'
             options={UNITS_OPTIONS}
             value={units}
@@ -273,6 +287,7 @@ export default function StudyDebugPage() {
                   height={MAP_HEIGHT}
                   scheme={scheme}
                   legendRange={legendRange}
+                  basemap={basemap === 'theme' ? undefined : basemap}
                 />
               ))}
             </View>

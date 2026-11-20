@@ -50,6 +50,9 @@ const MAP_LABELS = ['Map A', 'Map B'];
 
 type StudyPracticeProps = {
   task: StudyTask;
+  /** The block's own question (its direction), so the practice trial asks the
+   * same kind of thing; the comparison practice has a fixed question. */
+  question?: StudyQuestion;
   variableId: StudyVariableId;
   variable: EnvironmentVariableDefinition;
   units: string;
@@ -59,6 +62,7 @@ type StudyPracticeProps = {
 /** A practice trial of `task` (keyed by block, so its state resets per block). */
 export function StudyPractice({
   task,
+  question: blockQuestion,
   variableId,
   variable,
   units,
@@ -68,7 +72,10 @@ export function StudyPractice({
     const found = STAGE_SPECIES.find((s) => s.id === id);
     return found ? [found] : [];
   });
-  const question = PRACTICE_QUESTION[task];
+  const question =
+    blockQuestion && task !== 'compare'
+      ? blockQuestion
+      : PRACTICE_QUESTION[task];
   const [selected, setSelected] = React.useState(false);
   const [answer, setAnswer] = React.useState<string | null>(null);
 
@@ -109,7 +116,7 @@ export function StudyPractice({
               viewBox={s.viewBox}
               height={height}
               basemap={getStudyVariable(variableId).basemap}
-              target={task === 'single' ? 'highest' : undefined}
+              target={question.kind === 'extreme' ? question.target : undefined}
               onSelect={(selection) => setSelected(selection != null)}
               onKey={answerWithKey}
               noPopups={task === 'impression'}

@@ -27,7 +27,10 @@ import { StudyMap } from '@/components/sections/StudyMap';
 import { StudyPractice } from '@/components/sections/StudyPractice';
 import type { StudySelection } from '@/components/sections/studyScoring';
 import { schemeFor } from '@/components/sections/studyDesign';
-import { buildSession } from '@/components/sections/studySession';
+import {
+  buildSession,
+  STUDY_DESIGN_VERSION,
+} from '@/components/sections/studySession';
 import { introText, questionText } from '@/components/sections/studyText';
 import type { StudyTask } from '@/components/sections/studyTrials';
 import {
@@ -87,7 +90,7 @@ type SavedProgress = {
 };
 
 const storageKey = (accessKey: string | undefined) =>
-  `ww-study-progress:${accessKey ?? ''}`;
+  `ww-study-progress:${STUDY_DESIGN_VERSION}:${accessKey ?? ''}`;
 
 const readProgress = (accessKey: string | undefined): SavedProgress | null => {
   try {
@@ -326,6 +329,7 @@ export default function StudyPage() {
       body: JSON.stringify({
         participantId,
         accessKey,
+        designVersion: STUDY_DESIGN_VERSION,
         mode: 'screening',
         colorVisionDeficiency: hasDeficiency,
       }),
@@ -433,6 +437,9 @@ export default function StudyPage() {
           truth: selection.truth,
           valueDiff: selection.valueDiff,
           distanceKm: selection.distanceKm,
+          rank: selection.rank,
+          dotCount: selection.dotCount,
+          rankError: selection.rankError,
         }
       : null;
   };
@@ -455,6 +462,7 @@ export default function StudyPage() {
         body: JSON.stringify({
           participantId,
           accessKey,
+          designVersion: STUDY_DESIGN_VERSION,
           mode: 'session',
           task: trial.task,
           trialIndex: index,
@@ -486,6 +494,14 @@ export default function StudyPage() {
             elapsedMs: startedAt != null ? Date.now() - startedAt : null,
           },
           clicks: clicksRef.current,
+          // Dots clicked on this trial (the single-species task; deselecting a
+          // dot's popup is not counted): every click, and distinct dots.
+          clickCount: clicksRef.current.filter((c) => !c.deselected).length,
+          distinctDotsClicked: new Set(
+            clicksRef.current
+              .filter((c) => !c.deselected)
+              .map((c) => c.catalogNumber),
+          ).size,
           choices: choicesRef.current,
         }),
       });
@@ -708,6 +724,7 @@ export default function StudyPage() {
               <StudyPractice
                 key={trial.blockIndex}
                 task={trial.task}
+                question={trial.question}
                 variableId={trial.variableId}
                 variable={variableDef}
                 units={unitSystem}

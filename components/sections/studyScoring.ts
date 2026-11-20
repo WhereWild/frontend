@@ -22,6 +22,13 @@ export type StudySelection = {
   valueDiff: number | null;
   /** Great-circle distance from the selected observation to the truth one. */
   distanceKm: number | null;
+  /** How many displayed dots have a value more extreme than the selected one
+   * (0 = it is the extreme, tied dots count as equally good), the number of
+   * displayed dots with a value, and the rank as a share of the dots
+   * (rank / (dotCount - 1); 0 = best, 1 = the opposite extreme). */
+  rank: number | null;
+  dotCount: number | null;
+  rankError: number | null;
 };
 
 const EARTH_RADIUS_KM = 6371;
@@ -68,12 +75,36 @@ export const findTruth = (
   return best;
 };
 
+/** Rank of `selected` among the displayed dots' values for this target. */
+const rankAmong = (
+  selected: StudyPoint,
+  values: number[],
+  target: ExtremeTarget,
+) => {
+  if (selected.value == null || values.length < 2) {
+    return { rank: null, dotCount: values.length || null, rankError: null };
+  }
+  const selectedValue = selected.value;
+  const rank = values.filter((v) =>
+    target === 'highest' ? v > selectedValue : v < selectedValue,
+  ).length;
+  return {
+    rank,
+    dotCount: values.length,
+    rankError: rank / (values.length - 1),
+  };
+};
+
 export const scoreSelection = (
   selected: StudyPoint,
   truth: StudyPoint | null,
+  ranking?: { values: number[]; target: ExtremeTarget },
 ): StudySelection => ({
   selected,
   truth,
+  ...(ranking
+    ? rankAmong(selected, ranking.values, ranking.target)
+    : { rank: null, dotCount: null, rankError: null }),
   valueDiff:
     truth && selected.value != null && truth.value != null
       ? Math.abs(selected.value - truth.value)

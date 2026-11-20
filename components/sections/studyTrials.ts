@@ -52,6 +52,11 @@ export type StudyTrial = {
   /** Position within the block (0-based) and the block's length. */
   indexInBlock: number;
   blockLength: number;
+  /** A task can be split into parts asked one after the other (e.g. all the
+   * 'highest' questions, then all the 'lowest'): this block is part partIndex
+   * (0-based) of partCount. */
+  partIndex: number;
+  partCount: number;
   task: StudyTask;
   species: StudySpecies[];
   question: StudyQuestion;

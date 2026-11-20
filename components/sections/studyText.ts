@@ -33,10 +33,12 @@ export const introText = (
       ? `Stage ${trial.stage + 1} of ${trial.stageCount}: ${variable.title}`
       : `Part ${trial.blockIndex + 1} of ${trial.blockCount}: ${variable.title}`,
   lines:
-    trial.task === 'impression'
+    trial.task === 'impression' && trial.question.kind === 'impression'
       ? [
-          `The map shows where one species was observed, colored by ${variable.average}.`,
-          'Judging from where it was observed, decide whether the species can tolerate the condition you are asked about.',
+          trial.partIndex > 0
+            ? 'This part switches the question.'
+            : `The map shows where one species was observed, colored by ${variable.average}.`,
+          `${trial.partIndex > 0 ? 'Every question is now' : 'In this part, every question is'} about ${variable.tolerance[trial.question.pole]}. Judging from where it was observed, decide whether the species can tolerate that condition.`,
           'Press F for Yes, J for No. Answer as quickly as you can while staying accurate.',
           `${trial.blockLength} species.`,
         ]
@@ -48,8 +50,10 @@ export const introText = (
             `You will be asked about ${trial.blockLength} pairs.`,
           ]
         : [
-            `The map shows where one species was observed, colored by ${variable.average}.`,
-            'Each time, you will be asked to find the observation where the value is highest or lowest. Click that dot, then press Next.',
+            trial.partIndex > 0
+              ? 'This part switches the question.'
+              : `The map shows where one species was observed, colored by ${variable.average}.`,
+            `Each time, you will ${trial.partIndex > 0 ? 'now ' : ''}be asked to find the observation where the value is ${trial.question.kind === 'extreme' ? trial.question.target : 'highest or lowest'}. Click that dot, then press Next.`,
             `${trial.blockLength} species.`,
           ],
 });

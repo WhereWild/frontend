@@ -10,9 +10,26 @@ text, colors, data), `components/sections/StudyMap.tsx` +
 
 ## Session structure
 
+- Design versions: every response (screening and trial) logs `designVersion`.
+  v1 (first pilot, three participants finished, one dropped out): tasks
+  interleaving highest/lowest and high/low questions, 0.6 / 0.4 tolerance
+  cutoffs, fixed-list seed `study-list-v1`, 48 trials. Its data is archived as
+  `responses-v1.jsonl` (and `assignments-v1.json`) on the study server. v2: the
+  structure below, fixed-list seed `study-list-v2`. Browser-stored progress is
+  keyed by the version, so a participant who did v1 starts fresh on v2.
+  Assignment counts were reset at the v2 deploy.
+
 - Live study (between subjects): each participant is assigned ONE variable by the
-  server and does all three tasks on it, 16 trials per task (48 trials), as
-  three blocks in random order. Assignment (`POST /study/assign`) gives each new
+  server and does all three tasks on it. The single-species and "can it tolerate"
+  tasks are each split into two parts, one direction per part (16 trials each):
+  all "highest" questions then all "lowest" for the single-species task, all
+  high-end then all low-end questions for the impression task; the comparison task
+  is one block of 16 pairs. A session is 80 trials (five blocks) for temperature,
+  precipitation, solar radiation and snow, and 64 (four blocks) for the control,
+  which has only the high-end impression part. The two parts of a task run one
+  right after the other, their order randomized per participant, and each part
+  has its own explanation slide (the second says "This part switches the
+  question.") with a practice trial of that direction. Assignment (`POST /study/assign`) gives each new
   participant the variable with the fewest assignments so far (equal shares in
   arrival order; ties go in the order bio1, bio12, rsdsmean, scdur, cfvo), is
   idempotent per participant id, and happens after the color-vision screening, so
@@ -21,7 +38,9 @@ text, colors, data), `components/sections/StudyMap.tsx` +
   control, get equal weight. Decision: keeps the session short.
 - Conditions (colormap x bounds): thematic | neutral, crossed with observed |
   global. Every block uses each of the four cells equally (4 each at 16 trials).
-- No species appears twice in a session.
+- No species appears twice in a session (the fixed list is built per variable, so
+  a species can appear in several variables' lists, and the impression blocks are
+  built before the others so their scarce yes/no pools are not used up).
 - Fixed species list: every participant gets the same species, pairs, questions
   and correct answers (generated once from the fixed seed `study-list-v1`,
   logged as `design.listSeed`, built over all variables and tasks so restricting
@@ -30,8 +49,8 @@ text, colors, data), `components/sections/StudyMap.tsx` +
   Changing the seed, the selection code, the trials per block or the species data
   changes the list.
 - What varies per participant (seeded by the participant id, logged as
-  `design.seed`, so a session can be rebuilt from it): task order, trial order
-  within a block, and the condition each species is shown in. The four
+  `design.seed`, so a session can be rebuilt from it): task order, which part of a
+  two-part task comes first, trial order within a block, and the condition each species is shown in. The four
   conditions are rotated by a random offset per block, so a species appears in
   every condition across participants (`design.condition` is the shown one,
   `design.fixedListCondition` the list's base, and `design.conditionRotation`
@@ -120,40 +139,48 @@ text, colors, data), `components/sections/StudyMap.tsx` +
   wording in `studyVariables.ts`). Click the dot, then Next.
 - Pool: species whose spread (max minus min of displayed values) is in the top
   quartile for the variable and which have at least 1,500 displayed values.
-- Species spread across spatial-entropy quartiles (two per quartile per round of
-  4); highest/lowest balanced 4/4 per block.
+- Species spread across spatial-entropy quartiles (one per quartile per round of
+  4). Two blocks per participant: 16 trials all asking for the highest, 16 all
+  asking for the lowest (not interleaved).
 - Correct answer: the displayed observation with the extreme value. Logged:
-  selected observation, truth, value difference, distance in km.
+  selected observation, truth, value difference, distance in km, and the rank
+  error: `rank` (how many displayed dots are strictly more extreme than the
+  selected one, ties count as equally good), `dotCount` (displayed dots with a
+  value) and `rankError` = rank / (dotCount - 1) (0 = the extreme, 1 = the
+  opposite extreme). Both the value-based error (value difference as a share of
+  the species' range) and the rank error are reported; either can also be
+  recomputed afterwards from the logged selection.
 - Justification: _to be written_
 
 ## Task 2: comparison
 
 - Prompt: which of two species' observations has the higher average value. Two
   maps side by side; F = Map A, J = Map B; submits immediately.
-- A pair qualifies when: means differ by 2 to 3 standard deviations of the
-  species means (per variable); spreads within 0.25 x the variable's median
+- A pair qualifies when: means differ by 1.5 to 3.5 standard deviations of the
+  species means (per variable); spreads within 0.5 x the variable's median
   spread; entropy gap at most 0.12; observation counts within a factor of 2;
   different genus; observation mean and occupied-cell mean agree on the higher
   species (cell-mean gap at least half the mean gap).
-- Adversarial pairs, always attempted (every comparison trial, all four
-  conditions): the species with the lower mean has its mean sitting higher
-  within its own min-max range (`relativeMean` = (mean - min) / (max - min) of
-  its displayed values) than the higher-mean species does. `adversarialScore` =
-  lower-mean species' `relativeMean` minus the higher-mean species'. With
-  observed bounds, a positive score makes the lower-mean species tend to look
-  "hotter/wetter/..." than the other. Pairs at or above `ADVERSARIAL_MARGIN`
-  (currently 0.05) are chosen first (at random among those). If a block cannot
-  be filled that way, the remaining pairs are the most adversarial ones left,
-  even below the margin (all other matching rules still apply). Decision: all
-  pairs are adversarial where possible, so the skew is controlled and does not
-  vary across trials.
+- Selection (16 pairs per block, greedy): first the pair whose two species' regions
+  have been used least so far in the block (so pairs spread over the world), and
+  among those the highest adversarial score. A species' region is the center of its
+  map window on a 30 degree longitude x 20 degree latitude grid. There is no
+  threshold on the adversarial score.
+- Adversarial score = the lower-mean species' `relativeMean` minus the higher-mean
+  species' (`relativeMean` = (mean - min) / (max - min) of its displayed values);
+  positive means that, with observed bounds, the lower-mean species tends to look
+  "hotter/wetter/..." than the other. Decision: region diversity is prioritized
+  over the score.
 - Logged per comparison trial: `design.relativeMean` for each map,
-  `design.adversarialScore`, `design.meetsAdversarialMargin`.
-- Observed feasibility (matching constraints above plus the margin 0.05, over the
-  1,361 study species with at least 1,500 values): pairs remaining after all
-  filters: `bio1` 2,134; `rsdsmean` 947; `bio12` 78; `cfvo` 4; `scdur` 0. Pairs
-  that satisfy only the mean-difference and adversarial rules: `scdur` 54,
-  `cfvo` 2,786.
+  `design.adversarialScore`, `design.regions` (the two species' region cells).
+- Observed result for the fixed list at 16 pairs (distinct regions of 32 species
+  slots; adversarial score min / median / max; pairs with a negative score):
+  `bio1` 32, -0.15 / 0.28 / 0.54, 4; `bio12` 26, -0.29 / 0.01 / 0.52, 7;
+  `rsdsmean` 29, 0.02 / 0.24 / 0.47, 0; `scdur` 19, -0.77 / -0.28 / -0.15, 16;
+  `cfvo` 23, -0.09 / 0.07 / 0.17, 5. Before this change, precipitation's 16 pairs
+  were Southeastern US species (mean about 55 in) against Southwestern/Baja desert
+  species (about 10 in), 16 distinct regions of 32 slots.
+- Status: deployed as design v2.
 - Correct answer: the species with the higher mean over displayed observations.
 - Higher species on the left in half the trials.
 - Justification: _to be written_
@@ -172,11 +199,16 @@ text, colors, data), `components/sections/StudyMap.tsx` +
 | `scdur` | long, snowy winters | snow-free winters |
 | `cfvo` | rocky soil | fine, non-rocky soil |
 
-- Per block: 4 high-end and 4 low-end questions, 4 yes and 4 no (shuffled
-  independently), 2 trials per condition cell. Exception: `scdur` (snow) and
-  `cfvo` (rock) ask only the high-end question (all 8 about the high end; 4 yes,
-  4 no); the low-end question is not asked for them. Species spread across
-  spatial-entropy quartiles where possible.
+- Two parts, not interleaved: 16 questions all about the high end, then 16 all
+  about the low end (order randomized per participant). Each part has 8 yes and
+  8 no (shuffled) and 4 trials per condition cell. Exception: `cfvo` (rock) has only the
+  high-end part (16 trials); its low-end question is not asked (nearly every
+  species tolerates fine soil). Species spread across spatial-entropy quartiles
+  where possible.
+  Each condition x correct-answer cell gets the same number of trials in a part
+  (2 yes and 2 no per condition at 16 trials; every condition has equal yes and no
+  correct answers), so condition is not confounded with the correct answer.
+  Status: deployed under design v2 (no v2 rows had been collected yet).
 - Pool: every species in the study table with at least 1,500 displayed values
   (not restricted to the high-spread pool).
 
@@ -192,19 +224,30 @@ text, colors, data), `components/sections/StudyMap.tsx` +
 - Tolerance percentile (0 to 1, higher = more tolerant): low end = 1 minus the
   percentile of its 1st-percentile value (lower value = more tolerant); high end
   = percentile of its 99th-percentile value.
-- Yes: tolerance percentile at least 0.6. No: at most 0.4. Species between are
-  never used.
+- Yes: tolerance percentile at least 0.9 (the species' own extreme is more
+  extreme than that of 90% of plants). No: at most 0.1. Species between are never
+  used. Decision: strict cutoffs so every answer is clear; earlier cutoffs were
+  0.6 / 0.4. Study-table species available at 0.9 / 0.1 (yes / no): temperature
+  low 150 / 17, high 14 / 76; precipitation low 164 / 25, high 88 / 89; solar
+  radiation low 166 / 62, high 171 / 104; snow high 194 / 10; control low 379 / 6,
+  high 257 / 46.
 - Generated data: `components/sections/studyStageExtremes.ts` (values in display
   units: °F, in).
 - Justification: _to be written_
 
-### Removed: snow low-end rule
+### Ground truth (exception: `scdur`, low end, "snow-free winters")
 
-- The "snow-free winters" question (and the low-end rock question) is no longer
-  asked. Recorded observation behind it: 1,092 of 1,361 study species have a 1st
-  percentile of exactly 0 snow days, so nearly every species is a "yes". An
-  absolute-days rule (yes at 0 days, no at 30+) was implemented briefly and then
-  removed with the question.
+- Yes: 1st percentile of snow-cover days is 0. No: 1st percentile is 30 days or
+  more. Between is never used. Logged as `design.groundTruthRule: 'absolute-days'`
+  (other impression trials: `'percentile'`).
+- Why this rule differs (observed, not a justification of the thresholds): 1,092
+  of the 1,361 study species have a 1st percentile of exactly 0 days, which
+  ties; under the percentile rule 162 of the 269 "no" species had under 7 days.
+  There are species with a high minimum (e.g. *Pinus albicaulis* 123 days,
+  *Phyllodoce breweri* 121, *Caltha chionophila* 92, *Sempervivum montanum* 80),
+  so the question has real "no" answers. History: the low-end snow question was
+  turned off briefly (nearly every species is a "yes" under the percentile
+  rule) and then re-enabled with this rule.
 - Justification: _to be written_
 
 ## Access and screening
@@ -309,6 +352,10 @@ blockIndex, indexInBlock, species, variable, isControl, units, conditions
 (colormap, bounds), design, question, answer, timing {startedAt, mapsVerified,
 timeToFirstClickMs, timeToFinalClickMs, elapsedMs}, clicks, choices`.
 
+- `clickCount` and `distinctDotsClicked`: how many dots the participant clicked on
+  the trial (every click, and distinct dots; clearing a dot's popup is not counted).
+  Recorded for the single-species task, where clicking is the answer; the full
+  click list with times is in `clicks`. Earlier rows have only `clicks`.
 - `question.id`: `habitat-extreme` (single), `which-higher-on-average`
   (comparison), `can-tolerate` (impression, with `pole`).
 - Impression answer: `{saidYes, canTolerate, correct, pole, tolerancePercentile,
@@ -317,17 +364,13 @@ timeToFirstClickMs, timeToFinalClickMs, elapsedMs}, clicks, choices`.
 
 ## Open items
 
-- Fixed-list comparison pairs at 16 per block: adversarial score (min / median /
-  max) and how many meet the 0.05 margin: `bio1` 0.05 / 0.14 / 0.35, 16 of 16;
-  `rsdsmean` 0.05 / 0.08 / 0.21, 16 of 16; `bio12` -0.03 / 0.05 / 0.11, 10 of 16
-  (4 negative); `cfvo` -0.07 / -0.03 / 0.06, 2 of 16 (12 negative); `scdur`
-  -0.34 / -0.31 / -0.24, 0 of 16 (all negative, i.e. opposite of adversarial).
-
 - Legend shows the observed min/max, which can serve as an answer key in the
   comparison and single-species tasks; undecided whether to delay or remove it.
-- Selection thresholds above (top-quartile spread, 2 to 3 SD pairs, 0.25 x median
-  spread, entropy gap, count ratio, adversarial margin 0.05, 0.6/0.4 cutoffs, 10-value minimum for the
-  ranking pool) are working defaults.
+- Selection thresholds above (top-quartile spread, 1.5 to 3.5 SD pairs, 0.5 x
+  median spread, entropy gap, count ratio, the 30 x 20 degree region grid,
+  0.9/0.1 cutoffs, 10-value minimum for the ranking pool) are working defaults.
+- Snow (`scdur`) comparison pairs are all non-adversarial (every adversarial score
+  negative, -0.77 to -0.15), because region diversity is prioritized.
 - Popups remain enabled in the single-species and comparison tasks.
 - Browser verification of the full session flow (including the access check and
   screening) has not been done.

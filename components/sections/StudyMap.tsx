@@ -249,6 +249,13 @@ export function StudyMap({
             value: observationValues?.get(catalogNumber) ?? null,
           },
           findTruth(occurrences, observationValues, target),
+          {
+            values: occurrences.flatMap((occ) => {
+              const v = observationValues?.get(String(occ.catalogNumber));
+              return v == null ? [] : [v];
+            }),
+            target,
+          },
         ),
       );
     },
