@@ -26,7 +26,10 @@ export const introText = (
   trial: StudyTrial,
   variable: StudyVariable = getStudyVariable(trial.variableId),
 ): { heading: string; lines: string[] } => ({
-  heading: `Stage ${trial.stage + 1} of ${trial.stageCount}: ${variable.title}`,
+  heading:
+    trial.stageCount > 1
+      ? `Stage ${trial.stage + 1} of ${trial.stageCount}: ${variable.title}`
+      : `Part ${trial.blockIndex + 1} of ${trial.blockCount}: ${variable.title}`,
   lines:
     trial.task === 'impression'
       ? [

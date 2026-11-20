@@ -42,6 +42,9 @@ import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import React from 'react';
 
 const UNITS = 'imperial';
+/** Live study: trials per task block (each participant does every task, on the
+ * one variable the server assigns them). */
+const LIVE_TRIALS_PER_BLOCK = 16;
 const MIN_MAP_HEIGHT = 480;
 // Space the stage line, question, and answer controls take around the maps.
 const PAGE_CHROME_HEIGHT = 300;
@@ -57,6 +60,38 @@ const formatSelection = (sel: StudySelection, units: string) =>
   sel.selected.value != null
     ? `Selected observation ${sel.selected.catalogNumber} (${sel.selected.value.toFixed(1)}${units ? ` ${units}` : ''}).`
     : `Selected observation ${sel.selected.catalogNumber}.`;
+
+// What survives a reload (browser storage, per access key), so a reload or an
+// accidental close resumes the same participant and session (the session is
+// rebuilt from the id) instead of starting a fresh one.
+type SavedProgress = {
+  participantId: string;
+  screening?: 'passed' | 'excluded';
+  /** The variable the server assigned (between-subjects). */
+  variable?: StudyVariableId;
+  index: number;
+};
+
+const storageKey = (accessKey: string | undefined) =>
+  `ww-study-progress:${accessKey ?? ''}`;
+
+const readProgress = (accessKey: string | undefined): SavedProgress | null => {
+  try {
+    const raw = window.localStorage.getItem(storageKey(accessKey));
+    const saved = raw ? (JSON.parse(raw) as SavedProgress) : null;
+    return saved && typeof saved.participantId === 'string' ? saved : null;
+  } catch {
+    return null;
+  }
+};
+
+const writeProgress = (accessKey: string | undefined, saved: SavedProgress) => {
+  try {
+    window.localStorage.setItem(storageKey(accessKey), JSON.stringify(saved));
+  } catch {
+    // Storage unavailable (private window, blocked): resuming just won't work.
+  }
+};
 
 type Click = { tMs: number; catalogNumber: string; deselected?: boolean };
 /** A keyed/clicked answer: Map A/B (0/1) for comparisons, or Yes/No (1/0) for
@@ -75,13 +110,27 @@ export default function StudyPage() {
     variables?: string;
     tasks?: string;
     mode?: string;
+    k?: string;
   }>();
-  const participantId = React.useRef(newParticipantId()).current;
-  const trials = React.useMemo(() => {
-    const variables = params.variables
+  const accessKey = typeof params.k === 'string' ? params.k : undefined;
+  const saved = React.useRef(readProgress(accessKey)).current;
+  const participantId = React.useRef(
+    saved?.participantId ?? newParticipantId(),
+  ).current;
+  // `?variables=` (piloting) overrides the server's assignment.
+  const urlVariables = React.useMemo(() => {
+    const parsed = params.variables
       ?.split(',')
       .map((v) => v.trim())
       .filter(isVariableId);
+    return parsed?.length ? parsed : undefined;
+  }, [params.variables]);
+  const [assigned, setAssigned] = React.useState<StudyVariableId | null>(
+    saved?.variable && isVariableId(saved.variable) ? saved.variable : null,
+  );
+  const trials = React.useMemo(() => {
+    const variables = urlVariables ?? (assigned ? [assigned] : null);
+    if (!variables) return [];
     const tasks: StudyTask[] | undefined =
       params.tasks === 'single' || params.mode === 'single'
         ? ['single']
@@ -91,18 +140,31 @@ export default function StudyPage() {
             ? ['impression']
             : undefined;
     return buildSession(participantId, {
-      variables: variables?.length ? variables : undefined,
+      variables,
       tasks,
+      trialsPerBlock: LIVE_TRIALS_PER_BLOCK,
     });
-  }, [participantId, params.variables, params.tasks, params.mode]);
+  }, [participantId, urlVariables, assigned, params.tasks, params.mode]);
 
-  const [index, setIndex] = React.useState(0);
+  const [index, setIndex] = React.useState(saved?.index ?? 0);
   const [variableDefs, setVariableDefs] = React.useState<
     EnvironmentVariableDefinition[] | null
   >(null);
   const [selection, setSelection] = React.useState<StudySelection | null>(null);
   const [submitError, setSubmitError] = React.useState<string | null>(null);
   const [acknowledgedBlock, setAcknowledgedBlock] = React.useState(-1);
+  // Before the session: check the study link, then the color-vision screening.
+  const [phase, setPhase] = React.useState<
+    | 'checking'
+    | 'invalid'
+    | 'screening'
+    | 'excluded'
+    | 'assigning'
+    | 'assign-error'
+    | 'session'
+  >('checking');
+  const phaseRef = React.useRef(phase);
+  phaseRef.current = phase;
 
   // Timing starts only once every map in the trial is loaded and usable AND the
   // block intro has been dismissed, so neither load time nor reading time ever
@@ -155,6 +217,95 @@ export default function StudyPage() {
       cancelled = true;
     };
   }, []);
+
+  // Ask the server which variable this participant gets (balanced across
+  // participants, and the same answer again for the same id).
+  const assignVariable = () => {
+    if (urlVariables) {
+      setPhase('session');
+      return;
+    }
+    setPhase('assigning');
+    fetch(`${BACKEND_BASE}/study/assign`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain' },
+      body: JSON.stringify({ participantId, accessKey }),
+    })
+      .then((response) => (response.ok ? response.json() : Promise.reject()))
+      .then((body: { variable?: string }) => {
+        if (!body.variable || !isVariableId(body.variable)) {
+          return Promise.reject();
+        }
+        setAssigned(body.variable);
+        writeProgress(accessKey, {
+          participantId,
+          screening: 'passed',
+          variable: body.variable,
+          index: 0,
+        });
+        setPhase('session');
+      })
+      .catch(() => setPhase('assign-error'));
+  };
+
+  // An invalid study link (403) stops here; anything else (including a backend
+  // without the check) lets the participant on, and responses are checked again
+  // when they are posted.
+  React.useEffect(() => {
+    let cancelled = false;
+    fetch(
+      `${BACKEND_BASE}/study/access?k=${encodeURIComponent(accessKey ?? '')}`,
+    )
+      .then((response) => {
+        if (cancelled) return;
+        if (response.status === 403) setPhase('invalid');
+        else if (saved?.screening === 'passed') {
+          if (saved.variable || urlVariables) setPhase('session');
+          else assignVariable();
+        } else if (saved?.screening === 'excluded') setPhase('excluded');
+        else setPhase('screening');
+      })
+      .catch(() => {
+        if (!cancelled) setPhase('screening');
+      });
+    return () => {
+      cancelled = true;
+    };
+    // `saved` is read once at mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accessKey]);
+
+  // Remember how far this participant has got.
+  React.useEffect(() => {
+    if (phaseRef.current !== 'session') return;
+    writeProgress(accessKey, {
+      participantId,
+      screening: 'passed',
+      variable: assigned ?? undefined,
+      index,
+    });
+  }, [accessKey, participantId, assigned, index]);
+
+  const answerScreening = (hasDeficiency: boolean) => {
+    // Logged either way; a failed post never blocks the participant.
+    fetch(`${BACKEND_BASE}/study/responses`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain' },
+      body: JSON.stringify({
+        participantId,
+        accessKey,
+        mode: 'screening',
+        colorVisionDeficiency: hasDeficiency,
+      }),
+    }).catch(() => undefined);
+    writeProgress(accessKey, {
+      participantId,
+      screening: hasDeficiency ? 'excluded' : 'passed',
+      index: 0,
+    });
+    if (hasDeficiency) setPhase('excluded');
+    else assignVariable();
+  };
 
   const tryStartTimer = () => {
     if (
@@ -261,6 +412,7 @@ export default function StudyPage() {
         headers: { 'Content-Type': 'text/plain' },
         body: JSON.stringify({
           participantId,
+          accessKey,
           mode: 'session',
           task: trial.task,
           trialIndex: index,
@@ -337,6 +489,7 @@ export default function StudyPage() {
   React.useEffect(() => {
     if (typeof window === 'undefined') return;
     const onKeyDown = (event: KeyboardEvent) => {
+      if (phaseRef.current !== 'session') return;
       if (event.repeat || event.ctrlKey || event.metaKey || event.altKey)
         return;
       if (introOpenRef.current) {
@@ -351,6 +504,61 @@ export default function StudyPage() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
+
+  if (phase !== 'session') {
+    return (
+      <PageSurface hideFooter>
+        <PageScrollContainer>
+          <View style={styles.container}>
+            {phase === 'checking' || phase === 'assigning' ? (
+              <ThemedText>Loading…</ThemedText>
+            ) : phase === 'assign-error' ? (
+              <View style={styles.intro}>
+                <ThemedText>
+                  Something went wrong starting the study. Please try again.
+                </ThemedText>
+                <Button
+                  variant='primary'
+                  label='Try again'
+                  onPress={assignVariable}
+                />
+              </View>
+            ) : phase === 'invalid' ? (
+              <ThemedText>
+                This study link is not valid. Please use the link you were sent.
+              </ThemedText>
+            ) : phase === 'excluded' ? (
+              <ThemedText>
+                Thank you for your time. This study needs participants with
+                typical color vision, so we cannot continue.
+              </ThemedText>
+            ) : (
+              <View style={styles.intro}>
+                <ThemedText>Before we begin</ThemedText>
+                <ThemedText>
+                  This study is about reading colors on maps. Do you have any
+                  color vision deficiency (color blindness), for example
+                  difficulty telling red from green?
+                </ThemedText>
+                <View style={styles.ratings}>
+                  <Button
+                    variant='primary'
+                    label='No'
+                    onPress={() => answerScreening(false)}
+                  />
+                  <Button
+                    variant='primary'
+                    label='Yes'
+                    onPress={() => answerScreening(true)}
+                  />
+                </View>
+              </View>
+            )}
+          </View>
+        </PageScrollContainer>
+      </PageSurface>
+    );
+  }
 
   if (!trial || !question) {
     return (
@@ -370,7 +578,11 @@ export default function StudyPage() {
       <PageScrollContainer>
         <View style={styles.container}>
           <ThemedText>
-            {`Stage ${trial.stage + 1} of ${trial.stageCount} · trial ${trial.indexInBlock + 1} of ${trial.blockLength}`}
+            {`${
+              trial.stageCount > 1
+                ? `Stage ${trial.stage + 1} of ${trial.stageCount}`
+                : `Part ${trial.blockIndex + 1} of ${trial.blockCount}`
+            } · trial ${trial.indexInBlock + 1} of ${trial.blockLength}`}
           </ThemedText>
           {introOpen ? (
             <View style={styles.intro}>

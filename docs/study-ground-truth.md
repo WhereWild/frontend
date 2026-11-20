@@ -10,26 +10,45 @@ text, colors, data), `components/sections/StudyMap.tsx` +
 
 ## Session structure
 
-- Stages, one per variable, never interleaved. Stage order is shuffled per
-  participant.
-- Each stage has three blocks (tasks), order shuffled per stage: single-species,
-  comparison, impression.
-- 8 trials per block, so 40 trials per stage and 120 per session.
+- Live study (between subjects): each participant is assigned ONE variable by the
+  server and does all three tasks on it, 16 trials per task (48 trials), as
+  three blocks in random order. Assignment (`POST /study/assign`) gives each new
+  participant the variable with the fewest assignments so far (equal shares in
+  arrival order; ties go in the order bio1, bio12, rsdsmean, scdur, cfvo), is
+  idempotent per participant id, and happens after the color-vision screening, so
+  excluded participants do not take a slot. Assignments are stored in
+  `assignments.json` next to the responses. All five variables, including the
+  control, get equal weight. Decision: keeps the session short.
 - Conditions (colormap x bounds): thematic | neutral, crossed with observed |
-  global. Every block uses each of the four cells twice.
+  global. Every block uses each of the four cells equally (4 each at 16 trials).
 - No species appears twice in a session.
-- Everything is seeded by the participant id (`seed` is logged), so a session can
-  be rebuilt from it.
-- URL params for piloting: `?variables=bio1,bio12`, `?tasks=single|compare|impression`.
+- Fixed species list: every participant gets the same species, pairs, questions
+  and correct answers (generated once from the fixed seed `study-list-v1`,
+  logged as `design.listSeed`, built over all variables and tasks so restricting
+  a pilot session never changes a block's species). Decision: removes
+  between-participant differences in the underlying data as a confound.
+  Changing the seed, the selection code, the trials per block or the species data
+  changes the list.
+- What varies per participant (seeded by the participant id, logged as
+  `design.seed`, so a session can be rebuilt from it): task order, trial order
+  within a block, and the condition each species is shown in. The four
+  conditions are rotated by a random offset per block, so a species appears in
+  every condition across participants (`design.condition` is the shown one,
+  `design.fixedListCondition` the list's base, and `design.conditionRotation`
+  the offset). Left/right position in the comparison task and the question and
+  answer per trial are part of the fixed list.
+- Multi-variable sessions (stages, one variable each, in random order, 8 trials
+  per task) still exist for piloting: `?variables=bio1,bio12` overrides the
+  assignment (and uses the same 16-trial blocks), `?tasks=single|compare|impression`.
 - Justification: _to be written_
 
-## Variables (stages)
+## Variables
 
 | Stage variable | Id | Units shown | Control |
 |---|---|---|---|
 | Annual mean temperature | `bio1` | °F | no |
 | Annual precipitation | `bio12` | in | no |
-| Mean solar radiation (CHELSA `rsdsmean`; replaced `direct_sun`, which replaced `terrain_shade`) | `rsdsmean` | W m⁻² | no |
+| Mean solar radiation (CHELSA `rsdsmean`; replaced `direct_sun`, which replaced `terrain_shade`) | `rsdsmean` | `#3b3b3b` to `#fcdb42` (Schloss lab pair with the largest sunshine association difference of all 1,848: 0.01 to 0.93, lightness span 63; replaced `#000000` to `#fcdb42`, which ranks 2nd at 0.923 vs 0.925) | `#3b3b3b` to `#73f5b0` (sunshine association 0.01 to 0.34, same dark end, lightness span 63) |
 | Snow cover duration (MODIS `scdur`) | `scdur` | days | no |
 | Coarse fragments in the soil (SoilGrids `cfvo`) | `cfvo` | % | yes (no thematic association) |
 
@@ -45,8 +64,8 @@ text, colors, data), `components/sections/StudyMap.tsx` +
 | Variable | Thematic | Neutral |
 |---|---|---|
 | `bio1` | coolwarm (blue to red) | viridis |
-| `bio12` | `#72005e` to `#4dc7e8` (Schloss lab pair, water association 0.06 to 0.86, lightness span 50) | `#72005e` to `#f1a78a` (water association 0.06 to 0.05, lightness span 50) |
-| `rsdsmean` | `#000000` to `#fcdb42` (Schloss lab pair, sunshine association 0.01 to 0.93, lightness span 88) | `#000000` to `#73f5b0` (sunshine association 0.01 to 0.34, lightness span 88) |
+| `bio12` | `#ea1d1d` to `#4dc7e8` (Schloss lab pair with the largest water association difference of all 1,848: 0.01 to 0.86, lightness span 25; replaced `#72005e` to `#4dc7e8`, which ranks 35th) | `#ea1d1d` to `#d5b811` (water association 0.01 to 0.04, same dark end, lightness span 25) |
+| `rsdsmean` | `#000000` to `#fcdb42` (Schloss lab pair, sunshine association 0.01 to 0.93, lightness span 88; ranks 2nd of 1,848, the top pair is `#3b3b3b` to `#fcdb42` at 0.925 vs 0.923) | `#000000` to `#73f5b0` (sunshine association 0.01 to 0.34, lightness span 88) |
 | `scdur` | brown to white | viridis |
 | `cfvo` (control) | pale pink `#fde0dd` to purple `#7a0177` (arbitrary) | viridis |
 
@@ -67,6 +86,8 @@ text, colors, data), `components/sections/StudyMap.tsx` +
   outside one 800x480 px window at zoom 4 (`viewBox`). Only observations inside
   the window are displayed, scored, and used for observed bounds. 1,361 species.
 - Observations with no value for the variable are not shown.
+- The study page always renders in the light theme (light basemap), whatever the
+  system or saved setting (`FORCED_LIGHT_PATHS` in `hooks/useColorScheme*.ts`).
 - Map height follows the window height (window height minus 300 px, minimum 480).
 - Timer starts only when the block intro is dismissed and every map in the trial
   is drawn and settled (15 s timeout; unverified maps are logged as
@@ -94,14 +115,20 @@ text, colors, data), `components/sections/StudyMap.tsx` +
   spread; entropy gap at most 0.12; observation counts within a factor of 2;
   different genus; observation mean and occupied-cell mean agree on the higher
   species (cell-mean gap at least half the mean gap).
-- Adversarial pairs, always (every comparison trial, all four conditions): the
-  species with the lower mean has its mean sitting higher within its own
-  min-max range (`relativeMean` = (mean - min) / (max - min) of its displayed
-  values) than the higher-mean species does, by at least `ADVERSARIAL_MARGIN`
-  (currently 0.05). With observed bounds, the lower-mean species therefore
-  tends to look "hotter/wetter/..." than the other. Decision: all pairs are
-  adversarial, so the skew is controlled and does not vary across trials.
-- Logged per comparison trial: `design.relativeMean` for each map.
+- Adversarial pairs, always attempted (every comparison trial, all four
+  conditions): the species with the lower mean has its mean sitting higher
+  within its own min-max range (`relativeMean` = (mean - min) / (max - min) of
+  its displayed values) than the higher-mean species does. `adversarialScore` =
+  lower-mean species' `relativeMean` minus the higher-mean species'. With
+  observed bounds, a positive score makes the lower-mean species tend to look
+  "hotter/wetter/..." than the other. Pairs at or above `ADVERSARIAL_MARGIN`
+  (currently 0.05) are chosen first (at random among those). If a block cannot
+  be filled that way, the remaining pairs are the most adversarial ones left,
+  even below the margin (all other matching rules still apply). Decision: all
+  pairs are adversarial where possible, so the skew is controlled and does not
+  vary across trials.
+- Logged per comparison trial: `design.relativeMean` for each map,
+  `design.adversarialScore`, `design.meetsAdversarialMargin`.
 - Observed feasibility (matching constraints above plus the margin 0.05, over the
   1,361 study species with at least 1,500 values): pairs remaining after all
   filters: `bio1` 2,134; `rsdsmean` 947; `bio12` 78; `cfvo` 4; `scdur` 0. Pairs
@@ -126,7 +153,9 @@ text, colors, data), `components/sections/StudyMap.tsx` +
 | `cfvo` | rocky soil | fine, non-rocky soil |
 
 - Per block: 4 high-end and 4 low-end questions, 4 yes and 4 no (shuffled
-  independently), 2 trials per condition cell. Species spread across
+  independently), 2 trials per condition cell. Exception: `scdur` (snow) and
+  `cfvo` (rock) ask only the high-end question (all 8 about the high end; 4 yes,
+  4 no); the low-end question is not asked for them. Species spread across
   spatial-entropy quartiles where possible.
 - Pool: every species in the study table with at least 1,500 displayed values
   (not restricted to the high-spread pool).
@@ -149,14 +178,71 @@ text, colors, data), `components/sections/StudyMap.tsx` +
   units: °F, in).
 - Justification: _to be written_
 
-### Ground truth (exception: `scdur`, low end, "snow-free winters")
+### Removed: snow low-end rule
 
-- Yes: 1st percentile of snow-cover days is 0. No: 1st percentile is 30 days or
-  more. Between is never used.
-- Reason this rule differs (as observed, not a justification of the thresholds):
-  1,092 of the 1,361 study species have a 1st percentile of exactly 0, which ties;
-  under the percentile rule 162 of the 269 "no" species had under 7 days.
-- Logged as `groundTruthRule: 'absolute-days'` (other trials: `'percentile'`).
+- The "snow-free winters" question (and the low-end rock question) is no longer
+  asked. Recorded observation behind it: 1,092 of 1,361 study species have a 1st
+  percentile of exactly 0 snow days, so nearly every species is a "yes". An
+  absolute-days rule (yes at 0 days, no at 30+) was implemented briefly and then
+  removed with the question.
+- Justification: _to be written_
+
+## Access and screening
+
+- Access: unguessable link, `?k=<key>`. The backend holds the valid keys in the
+  `STUDY_ACCESS_KEYS` environment variable (comma-separated); when it is unset
+  (local dev) no key is checked. `GET /study/access?k=` answers 200 or 403; the
+  page refuses a 403 up front. Every posted response carries `accessKey`, and the
+  backend rejects a missing or wrong key with 403.
+- `participantId` must match `[A-Za-z0-9_-]{1,64}`; the response endpoint stays
+  rate limited (`120/minute` per client).
+- Color-vision screening, once at the start: "Do you have any color vision
+  deficiency (color blindness), for example difficulty telling red from green?"
+  Yes/No, self-report. "Yes" ends the session with a thank-you; "No" continues.
+  Logged either way as `{mode: 'screening', colorVisionDeficiency}` with the
+  participant id and access key.
+- Resume after reload: the participant id, screening result and current trial
+  index are kept in the browser's `localStorage` (key `ww-study-progress:<k>`).
+  A reload or reopened tab continues the same participant and session (rebuilt
+  from the id) at the same trial; a finished session shows the thank-you again;
+  an excluded participant stays excluded. Clearing browser storage or using
+  another browser starts a new participant. One link is shared, so the server
+  does not deduplicate people.
+- No bot protection beyond the link and rate limits (Cloudflare Turnstile not
+  used for the pilot).
+- Justification: _to be written_
+
+## Deployment (pilot)
+
+- Study branches are deployed on the production machine (`gambaby`) alongside
+  production, not merged: separate checkouts and a separate compose project,
+  study backend on its own port reading production's data read-only, responses
+  written to the study project's own volume.
+- One hostname, `study.wherewild.net`, through the existing Cloudflare tunnel,
+  with an nginx container serving the static site and passing API paths to the
+  study backend (so no separate API domain).
+- Layout on `gambaby`: `~/wherewild-study/` (compose project `ww-study`):
+  `study-api` (production's `backend-v2-api` image with the study backend branch
+  mounted at `/workspace` and production's `data/` mounted read-only),
+  `study-tiles` (own tileserver on production's tile data, read-only),
+  `study-web` (the frontend built from the study branch with
+  `--backendUrl=https://study.wherewild.net/api`, `APP_VARIANT=preview`), and
+  `study-proxy` (nginx: `/api/` goes to the API with the prefix stripped, the rest
+  to the frontend). Only `study-proxy` joins production's network
+  (`backend-v2_default`), so production's `cloudflared` reaches it at
+  `http://study-proxy:80`. Responses are written to
+  `~/wherewild-study/study-data/responses.jsonl`. Also bound to
+  `127.0.0.1:8090` on the host.
+- Access key: in `~/wherewild-study/backend/.env` as `STUDY_ACCESS_KEYS`.
+- Redeploy: rebuild the frontend (`APP_VARIANT=preview npm run export:web --
+  --backendUrl=https://study.wherewild.net/api --output-dir=dist-study`), rsync
+  `dist-study/` to `~/wherewild-study/frontend/dist/` and the backend tree
+  (excluding `data/`, `.env`) to `~/wherewild-study/backend/`, then
+  `docker compose up -d --build` in `~/wherewild-study`.
+- Status: containers running on `gambaby` and tested through the proxy on the
+  host (access check, key rejection, data endpoints, tiles, response writing).
+  The Cloudflare public hostname `study.wherewild.net` to
+  `http://study-proxy:80` is not yet added.
 - Justification: _to be written_
 
 ## Logged per response
@@ -169,20 +255,22 @@ timeToFirstClickMs, timeToFinalClickMs, elapsedMs}, clicks, choices`.
 - `question.id`: `habitat-extreme` (single), `which-higher-on-average`
   (comparison), `can-tolerate` (impression, with `pole`).
 - Impression answer: `{saidYes, canTolerate, correct, pole, tolerancePercentile,
-  extremeValue}`. `design` also holds `speciesMean` and `groundTruthRule`.
+  extremeValue}`. `design` also holds `speciesMean`.
 - Comparison answer: `{choice, higherIndex, correct, means, cellMeans, diff}`.
 
 ## Open items
 
-- Adversarial comparison pairs cannot fill a block for `scdur` (none) or `cfvo`
-  (4 pairs) with the current matching constraints; `bio12` has 78. The
-  comparison blocks for those variables come out short or empty until the rule
-  or the matching constraints are changed.
+- Fixed-list comparison pairs at 16 per block: adversarial score (min / median /
+  max) and how many meet the 0.05 margin: `bio1` 0.05 / 0.14 / 0.35, 16 of 16;
+  `rsdsmean` 0.05 / 0.08 / 0.21, 16 of 16; `bio12` -0.03 / 0.05 / 0.11, 10 of 16
+  (4 negative); `cfvo` -0.07 / -0.03 / 0.06, 2 of 16 (12 negative); `scdur`
+  -0.34 / -0.31 / -0.24, 0 of 16 (all negative, i.e. opposite of adversarial).
 
 - Legend shows the observed min/max, which can serve as an answer key in the
   comparison and single-species tasks; undecided whether to delay or remove it.
 - Selection thresholds above (top-quartile spread, 2 to 3 SD pairs, 0.25 x median
   spread, entropy gap, count ratio, adversarial margin 0.05, 0.6/0.4 cutoffs, 10-value minimum for the
-  ranking pool, 30-day snow cutoff) are working defaults.
+  ranking pool) are working defaults.
 - Popups remain enabled in the single-species and comparison tasks.
-- Browser verification of the full session flow has not been done.
+- Browser verification of the full session flow (including the access check and
+  screening) has not been done.

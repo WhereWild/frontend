@@ -53,7 +53,7 @@ const DIFF_SD_MAX = 3;
 const SPREAD_TOLERANCE = 0.25;
 const MAX_ENTROPY_GAP = 0.12;
 const MAX_N_RATIO = 2;
-// Adversarial pairs: with each species colored on its own observed range, the
+// Adversarial pairs (preferred, not required): with each species colored on its own observed range, the
 // species with the LOWER mean has its observations crowded higher in its own
 // range than the other has in its own, so it looks hotter/wetter/... on the
 // map. relativeMean (mean's position within the species' min-max, 0..1) of the
@@ -142,42 +142,44 @@ const singleBlock = (
   return shuffled(trials, random);
 };
 
-const isValidPair = (
+/** How adversarial a candidate pair is: the lower-mean species' relativeMean
+ * minus the higher-mean species' (higher = more misleading with observed
+ * bounds); null when the pair fails any of the other matching rules. */
+const adversarialScore = (
   variableId: StudyVariableId,
   a: StageSpecies,
   b: StageSpecies,
-) => {
+): number | null => {
   const sa = a.stats[variableId];
   const sb = b.stats[variableId];
-  if (!sa || !sb) return false;
+  if (!sa || !sb) return null;
   const population = VARIABLE_POPULATION[variableId];
   const diff = Math.abs(sa.mean - sb.mean);
   if (
     diff < DIFF_SD_MIN * population.sdMeans ||
     diff >= DIFF_SD_MAX * population.sdMeans
   ) {
-    return false;
+    return null;
   }
   if (
     Math.abs(sa.spread - sb.spread) >
     SPREAD_TOLERANCE * population.spreadMedian
   ) {
-    return false;
+    return null;
   }
-  if (Math.abs(a.entropy - b.entropy) > MAX_ENTROPY_GAP) return false;
-  if (Math.max(a.n, b.n) / Math.min(a.n, b.n) > MAX_N_RATIO) return false;
-  if (a.name.split(' ')[0] === b.name.split(' ')[0]) return false;
-  if (sa.relativeMean == null || sb.relativeMean == null) return false;
-  const [lowerStats, higherStats] = sa.mean < sb.mean ? [sa, sb] : [sb, sa];
-  if (
-    (lowerStats.relativeMean ?? 0) - (higherStats.relativeMean ?? 0) <
-    ADVERSARIAL_MARGIN
-  ) {
-    return false;
-  }
+  if (Math.abs(a.entropy - b.entropy) > MAX_ENTROPY_GAP) return null;
+  if (Math.max(a.n, b.n) / Math.min(a.n, b.n) > MAX_N_RATIO) return null;
+  if (a.name.split(' ')[0] === b.name.split(' ')[0]) return null;
+  if (sa.relativeMean == null || sb.relativeMean == null) return null;
   const meanGap = sa.mean - sb.mean;
   const cellGap = sa.cellMean - sb.cellMean;
-  return meanGap * cellGap > 0 && Math.abs(cellGap) >= 0.5 * Math.abs(meanGap);
+  if (
+    !(meanGap * cellGap > 0 && Math.abs(cellGap) >= 0.5 * Math.abs(meanGap))
+  ) {
+    return null;
+  }
+  const [lowerStats, higherStats] = sa.mean < sb.mean ? [sa, sb] : [sb, sa];
+  return (lowerStats.relativeMean ?? 0) - (higherStats.relativeMean ?? 0);
 };
 
 const compareBlock = (
@@ -193,21 +195,49 @@ const compareBlock = (
     }),
     random,
   );
-  const pairs: { high: StageSpecies; low: StageSpecies }[] = [];
+  const pairs: { high: StageSpecies; low: StageSpecies; score: number }[] = [];
   const taken = new Set<string>();
-  for (const a of order) {
-    if (pairs.length >= count) break;
-    if (taken.has(a.id)) continue;
-    const partners = order.filter(
-      (b) => !taken.has(b.id) && b.id !== a.id && isValidPair(variableId, a, b),
-    );
-    if (partners.length === 0) continue;
-    const b = partners[Math.floor(random() * partners.length)];
+  const addPair = (a: StageSpecies, b: StageSpecies, score: number) => {
     taken.add(a.id);
     taken.add(b.id);
     const meanA = a.stats[variableId]?.mean ?? 0;
     const meanB = b.stats[variableId]?.mean ?? 0;
-    pairs.push(meanA > meanB ? { high: a, low: b } : { high: b, low: a });
+    pairs.push(
+      meanA > meanB ? { high: a, low: b, score } : { high: b, low: a, score },
+    );
+  };
+  // First choice: pairs at or above the adversarial margin, picked at random.
+  for (const a of order) {
+    if (pairs.length >= count) break;
+    if (taken.has(a.id)) continue;
+    const partners = order.flatMap((b) => {
+      if (taken.has(b.id) || b.id === a.id) return [];
+      const score = adversarialScore(variableId, a, b);
+      return score != null && score >= ADVERSARIAL_MARGIN ? [{ b, score }] : [];
+    });
+    if (partners.length === 0) continue;
+    const pick = partners[Math.floor(random() * partners.length)];
+    addPair(a, pick.b, pick.score);
+  }
+  // Not enough: fill the rest with the most adversarial pairs left, even below
+  // the margin (every other matching rule still applies).
+  if (pairs.length < count) {
+    const candidates: { a: StageSpecies; b: StageSpecies; score: number }[] =
+      [];
+    for (let i = 0; i < order.length; i += 1) {
+      if (taken.has(order[i].id)) continue;
+      for (let j = i + 1; j < order.length; j += 1) {
+        if (taken.has(order[j].id)) continue;
+        const score = adversarialScore(variableId, order[i], order[j]);
+        if (score != null) candidates.push({ a: order[i], b: order[j], score });
+      }
+    }
+    candidates.sort((x, y) => y.score - x.score);
+    for (const c of candidates) {
+      if (pairs.length >= count) break;
+      if (taken.has(c.a.id) || taken.has(c.b.id)) continue;
+      addPair(c.a, c.b, c.score);
+    }
   }
   taken.forEach((id) => used.add(id));
 
@@ -238,6 +268,8 @@ const compareBlock = (
           entropy: [left.entropy, right.entropy],
           spread: [ls?.spread, rs?.spread],
           relativeMean: [ls?.relativeMean, rs?.relativeMean],
+          adversarialScore: pair.score,
+          meetsAdversarialMargin: pair.score >= ADVERSARIAL_MARGIN,
           valueCount: [ls?.nv, rs?.nv],
           poolObservationCount: [left.n, right.n],
           viewBoxes: [left.viewBox, right.viewBox],
@@ -256,29 +288,10 @@ const compareBlock = (
 const TOLERANT_FROM = 0.6;
 const INTOLERANT_UNTIL = 0.4;
 
-// Exception: the snow-duration low end ("snow-free winters"). Most species'
-// 1st percentile is exactly 0 days, a huge tie, so a percentile rule would
-// call a species with 0.3 days "no" and one with 0 "yes". There the answer is
-// defined on the days themselves: yes at <= SNOW_FREE_YES_AT_MOST (literally
-// snow-free), no at >= SNOW_FREE_NO_AT_LEAST (snow cover everywhere it occurs
-// for at least a month), nothing in between. See docs/study-ground-truth.md.
-const SNOW_FREE_YES_AT_MOST = 0;
-const SNOW_FREE_NO_AT_LEAST = 30;
-
-const isTolerant = (
-  variableId: StudyVariableId,
-  pole: 'low' | 'high',
-  tolerance: Tolerance,
-  wantTolerant: boolean,
-): boolean => {
-  if (variableId === 'scdur' && pole === 'low') {
-    return wantTolerant
-      ? tolerance.lowValue <= SNOW_FREE_YES_AT_MOST
-      : tolerance.lowValue >= SNOW_FREE_NO_AT_LEAST;
-  }
-  const t = tolerance[pole];
-  return wantTolerant ? t >= TOLERANT_FROM : t <= INTOLERANT_UNTIL;
-};
+// Variables whose low-end question is not asked (nearly every species tolerates
+// the low end: snow-free winters, fine soil), so all four questions of a round
+// are about the high end.
+const HIGH_END_ONLY = new Set<StudyVariableId>(['scdur', 'cfvo']);
 
 type Tolerance = {
   low: number;
@@ -322,7 +335,9 @@ const impressionBlock = (
   for (let round = 0; round < rounds; round += 1) {
     const conditions = shuffled(STUDY_CONDITIONS, random);
     const poles = shuffled<'low' | 'high'>(
-      ['low', 'low', 'high', 'high'],
+      HIGH_END_ONLY.has(variableId)
+        ? ['high', 'high', 'high', 'high']
+        : ['low', 'low', 'high', 'high'],
       random,
     );
     const truths = shuffled([true, true, false, false], random);
@@ -330,7 +345,8 @@ const impressionBlock = (
       const pole = poles[q];
       const fits = pool.filter((s) => {
         if (used.has(s.id)) return false;
-        return isTolerant(variableId, pole, tolerances.get(s.id)!, truths[q]);
+        const t = tolerances.get(s.id)![pole];
+        return truths[q] ? t >= TOLERANT_FROM : t <= INTOLERANT_UNTIL;
       });
       const inQuartile = fits.filter((s) => quartileOf.get(s.id) === q);
       const choices = inQuartile.length ? inQuartile : fits;
@@ -357,10 +373,6 @@ const impressionBlock = (
           entropy: species.entropy,
           entropyQuartile: (quartileOf.get(species.id) ?? 0) + 1,
           speciesMean: stats?.mean,
-          groundTruthRule:
-            variableId === 'scdur' && pole === 'low'
-              ? 'absolute-days'
-              : 'percentile',
           valueCount: stats?.nv,
           poolObservationCount: species.n,
           viewBox: species.viewBox,
@@ -371,27 +383,32 @@ const impressionBlock = (
   return shuffled(trials, random);
 };
 
-export const buildSession = (
-  participantId: string,
-  options: SessionOptions = {},
-): StudyTrial[] => {
-  const random = seededRandom(`session:${participantId}`);
-  const count = options.trialsPerBlock ?? TRIALS_PER_BLOCK;
-  const variableIds = shuffled(
-    options.variables ?? STUDY_VARIABLES.map((v) => v.id),
-    random,
-  );
-  const taskChoices: StudyTask[] = options.tasks ?? [
-    'single',
-    'compare',
-    'impression',
-  ];
+/** Seed of the fixed species list: every participant gets these species, pairs,
+ * questions and answers. Changing it (or the selection code or data above)
+ * changes the list. */
+export const FIXED_LIST_SEED = 'study-list-v1';
+
+const ALL_TASKS: StudyTask[] = ['single', 'compare', 'impression'];
+
+type Block = {
+  variableId: StudyVariableId;
+  task: StudyTask;
+  trials: BlockTrial[];
+};
+
+/** The fixed list: one block per (variable, task), built once from the fixed
+ * seed over every variable and task (so restricting a session never changes
+ * which species a block holds). Each trial carries a base condition; across the
+ * four conditions it is balanced, two per cell. */
+const buildFixedBlocks = (count: number): Block[] => {
+  const random = seededRandom(`${FIXED_LIST_SEED}:${count}`);
   const used = new Set<string>();
-  const blocks: { variableId: StudyVariableId; trials: BlockTrial[] }[] = [];
-  variableIds.forEach((variableId) => {
-    shuffled(taskChoices, random).forEach((task) => {
+  const blocks: Block[] = [];
+  STUDY_VARIABLES.forEach(({ id: variableId }) => {
+    ALL_TASKS.forEach((task) => {
       blocks.push({
         variableId,
+        task,
         trials:
           task === 'single'
             ? singleBlock(variableId, count, random, used)
@@ -399,6 +416,70 @@ export const buildSession = (
               ? compareBlock(variableId, count, random, used)
               : impressionBlock(variableId, count, random, used),
       });
+    });
+  });
+  return blocks;
+};
+
+const fixedBlocksCache = new Map<number, Block[]>();
+const fixedBlocks = (count: number): Block[] => {
+  let blocks = fixedBlocksCache.get(count);
+  if (!blocks) {
+    blocks = buildFixedBlocks(count);
+    fixedBlocksCache.set(count, blocks);
+  }
+  return blocks;
+};
+
+const conditionIndex = (condition: StudyCondition) =>
+  STUDY_CONDITIONS.findIndex(
+    (c) => c.colormap === condition.colormap && c.bounds === condition.bounds,
+  );
+
+/** A participant's session: the fixed list, personalized only by order and by
+ * which condition each species is shown in. Seeded by the participant id, so it
+ * can be rebuilt from the logged id. Per participant (and block) the four
+ * conditions are rotated by a random offset, so a species is shown in every
+ * condition across participants; stage order, task order within a stage and
+ * trial order within a block are shuffled. */
+export const buildSession = (
+  participantId: string,
+  options: SessionOptions = {},
+): StudyTrial[] => {
+  const random = seededRandom(`session:${participantId}`);
+  const count = options.trialsPerBlock ?? TRIALS_PER_BLOCK;
+  const taskChoices = options.tasks ?? ALL_TASKS;
+  const variableIds = shuffled(
+    options.variables ?? STUDY_VARIABLES.map((v) => v.id),
+    random,
+  );
+  const fixed = fixedBlocks(count);
+  const blocks: { variableId: StudyVariableId; trials: BlockTrial[] }[] = [];
+  variableIds.forEach((variableId) => {
+    shuffled(taskChoices, random).forEach((task) => {
+      const block = fixed.find(
+        (b) => b.variableId === variableId && b.task === task,
+      );
+      if (!block) return;
+      const rotation = Math.floor(random() * STUDY_CONDITIONS.length);
+      const trials = block.trials.map((trial) => {
+        const base = trial.design.condition as StudyCondition;
+        const condition =
+          STUDY_CONDITIONS[
+            (conditionIndex(base) + rotation) % STUDY_CONDITIONS.length
+          ];
+        return {
+          ...trial,
+          scheme: schemeFor(condition),
+          design: {
+            ...trial.design,
+            condition,
+            fixedListCondition: base,
+            conditionRotation: rotation,
+          },
+        };
+      });
+      blocks.push({ variableId, trials: shuffled(trials, random) });
     });
   });
 
@@ -413,7 +494,11 @@ export const buildSession = (
         blockCount: blocks.length,
         indexInBlock,
         blockLength: block.trials.length,
-        design: { seed: participantId, ...trial.design },
+        design: {
+          seed: participantId,
+          listSeed: FIXED_LIST_SEED,
+          ...trial.design,
+        },
       });
     });
   });

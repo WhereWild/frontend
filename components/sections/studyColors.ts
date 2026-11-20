@@ -144,22 +144,24 @@ export const THEMATIC_STOPS: Record<string, RGB[]> = {
   bio1: COOLWARM_STOPS, // temperature: blue (cold) -> red (hot)
   cfvo: twoColorStops('#fde0dd', '#7a0177'), // control: arbitrary pale pink -> purple
   scdur: twoColorStops(BROWN, '#ffffff'), // snow duration (days): brown -> white
-  // annual precipitation: Schloss lab pair with the strongest water association
-  // at lightness span 50 (#72005e -> #4dc7e8; endpoint ratings 0.06 -> 0.86)
-  bio12: twoColorStops('#72005e', '#4dc7e8'),
-  // direct sunlight: Schloss lab pair with the strongest sunshine association
-  // (black -> #fcdb42; endpoint ratings 0.01 -> 0.93)
-  rsdsmean: twoColorStops('#000000', '#fcdb42'),
+  // annual precipitation: the Schloss lab pair with the largest water
+  // association difference of all 1,848 (#ea1d1d -> #4dc7e8; endpoint ratings
+  // 0.01 -> 0.86, lightness span 25)
+  bio12: twoColorStops('#ea1d1d', '#4dc7e8'),
+  // solar radiation: the Schloss lab pair with the largest sunshine association
+  // difference of all 1,848 (#3b3b3b -> #fcdb42; endpoint ratings 0.01 -> 0.93,
+  // lightness span 63)
+  rsdsmean: twoColorStops('#3b3b3b', '#fcdb42'),
 };
 
 /** Per-variable override of the `neutral` colormap (default: viridis). */
 export const NEUTRAL_STOPS: Record<string, RGB[]> = {
-  // Same lightness span as the thematic pair (black -> L 88) but a weak sunshine
-  // association (endpoint ratings 0.01 -> 0.34): black -> #73f5b0.
-  rsdsmean: twoColorStops('#000000', '#73f5b0'),
-  // Same dark end and lightness span (50) as the thematic pair, but no water
-  // association at either end (ratings 0.06 -> 0.05): #72005e -> #f1a78a.
-  bio12: twoColorStops('#72005e', '#f1a78a'),
+  // Same dark end and lightness span (63) as the thematic pair, but a weak
+  // sunshine association at the light end (ratings 0.01 -> 0.34): #3b3b3b -> #73f5b0.
+  rsdsmean: twoColorStops('#3b3b3b', '#73f5b0'),
+  // Same dark end and lightness span (25) as the thematic pair, but no water
+  // association at either end (ratings 0.01 -> 0.04): #ea1d1d -> #d5b811.
+  bio12: twoColorStops('#ea1d1d', '#d5b811'),
 };
 
 /** The variables whose values are temperatures, i.e. the only ones the fixed
