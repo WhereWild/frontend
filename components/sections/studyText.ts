@@ -11,7 +11,9 @@ import {
   type StudyVariable,
 } from '@/components/sections/studyVariables';
 
-export const questionText = (trial: StudyTrial): string => {
+export const questionText = (
+  trial: Pick<StudyTrial, 'variableId' | 'question'>,
+): string => {
   const variable = getStudyVariable(trial.variableId);
   if (trial.question.kind === 'compare') {
     return `Which species' observations have the higher average ${variable.average}? Press F for Map A or J for Map B.`;
@@ -40,10 +42,10 @@ export const introText = (
         ]
       : trial.task === 'compare'
         ? [
-            `Each map shows where one species was observed, colored by ${variable.average}.`,
+            'In this task, you will be comparing the maps of two different species at once. Each question will involve separate species.',
             `For each pair, decide which species' observations have the higher average ${variable.average}.`,
             'Press F if Map A is higher, J if Map B is higher. Answer as quickly as you can while staying accurate.',
-            `${trial.blockLength} pairs.`,
+            `You will be asked about ${trial.blockLength} pairs.`,
           ]
         : [
             `The map shows where one species was observed, colored by ${variable.average}.`,

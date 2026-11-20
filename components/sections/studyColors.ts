@@ -73,6 +73,28 @@ export const YLGN_STOPS: RGB[] = [
   [229, 245, 172],
 ];
 
+/** matplotlib's PRGn (ColorBrewer purple-green, diverging) sampled at 16 even
+ * stops (low -> high) - the neutral colormap for temperature, matching the
+ * diverging structure of its thematic coolwarm without red or blue. */
+export const PRGN_STOPS: RGB[] = [
+  [64, 0, 75],
+  [100, 28, 112],
+  [130, 65, 144],
+  [153, 112, 171],
+  [180, 147, 195],
+  [206, 181, 215],
+  [231, 212, 232],
+  [242, 235, 242],
+  [237, 245, 235],
+  [217, 240, 211],
+  [183, 226, 177],
+  [141, 204, 139],
+  [90, 174, 97],
+  [48, 138, 69],
+  [18, 103, 46],
+  [0, 68, 27],
+];
+
 /** Grayscale, dark (low values) -> light (high values), over 0.10..0.85 of the
  * black-to-white range: pure black and white are dropped so the ends stay
  * visible on dark and light basemaps. No hue at all. */
@@ -142,7 +164,7 @@ export const SUMMER_STOPS: RGB[] = [
  * fragments) has no real metaphor, so its ramp is arbitrary on purpose. */
 export const THEMATIC_STOPS: Record<string, RGB[]> = {
   bio1: COOLWARM_STOPS, // temperature: blue (cold) -> red (hot)
-  cfvo: twoColorStops('#fde0dd', '#7a0177'), // control: arbitrary pale pink -> purple
+  cfvo: twoColorStops('#7a0177', '#fde0dd'), // control: arbitrary purple (dark, low) -> pale pink (light, high)
   scdur: twoColorStops(BROWN, '#ffffff'), // snow duration (days): brown -> white
   // annual precipitation: the Schloss lab pair with the largest water
   // association difference of all 1,848 (#ea1d1d -> #4dc7e8; endpoint ratings
@@ -156,6 +178,9 @@ export const THEMATIC_STOPS: Record<string, RGB[]> = {
 
 /** Per-variable override of the `neutral` colormap (default: viridis). */
 export const NEUTRAL_STOPS: Record<string, RGB[]> = {
+  // temperature: PRGn (purple low -> green high, diverging like its thematic
+  // coolwarm), no red or blue
+  bio1: PRGN_STOPS,
   // Same dark end and lightness span (63) as the thematic pair, but a weak
   // sunshine association at the light end (ratings 0.01 -> 0.34): #3b3b3b -> #73f5b0.
   rsdsmean: twoColorStops('#3b3b3b', '#73f5b0'),

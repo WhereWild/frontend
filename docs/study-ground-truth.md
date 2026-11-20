@@ -63,15 +63,24 @@ text, colors, data), `components/sections/StudyMap.tsx` +
 
 | Variable | Thematic | Neutral |
 |---|---|---|
-| `bio1` | coolwarm (blue to red) | viridis |
+| `bio1` | coolwarm (blue to red) | PRGn (ColorBrewer purple to green, diverging like coolwarm; no red or orange; L* 13, 63, 97, 73, 14 at 0/25/50/75/100%; replaced YlGn, which is sequential) |
 | `bio12` | `#ea1d1d` to `#4dc7e8` (Schloss lab pair with the largest water association difference of all 1,848: 0.01 to 0.86, lightness span 25; replaced `#72005e` to `#4dc7e8`, which ranks 35th) | `#ea1d1d` to `#d5b811` (water association 0.01 to 0.04, same dark end, lightness span 25) |
 | `rsdsmean` | `#000000` to `#fcdb42` (Schloss lab pair, sunshine association 0.01 to 0.93, lightness span 88; ranks 2nd of 1,848, the top pair is `#3b3b3b` to `#fcdb42` at 0.925 vs 0.923) | `#000000` to `#73f5b0` (sunshine association 0.01 to 0.34, lightness span 88) |
 | `scdur` | brown to white | viridis |
-| `cfvo` (control) | pale pink `#fde0dd` to purple `#7a0177` (arbitrary) | viridis |
+| `cfvo` (control) | purple `#7a0177` to pale pink `#fde0dd` (arbitrary; flipped from pale pink to purple so it runs dark to light like the neutral ramps) | viridis |
 
 - The Schloss pairs come from `SchlossVRL/assign-infer-colormaps`
   (`allSunshinePairs.csv`, `allWaterPairs.csv`). Interpolation between the two
   endpoints is linear in RGB (the paper's own interpolation was not used).
+- Lightness direction (L* along each ramp, low to high value): every neutral ramp
+  and the control ramp run dark (low) to light (high). Measured L* at the ends:
+  viridis 15 to 91 (neutral for `scdur`, `cfvo`); PRGn 13 to 14 with a light middle (neutral for `bio1`); `bio12` neutral 50 to 75;
+  `rsdsmean` neutral 25 to 88; `cfvo` thematic 28 to 91. Not part of that rule:
+  the thematic ramps are `bio1` coolwarm (diverging, lightest in the middle:
+  38, 72, 87, 72, 37 at 0/25/50/75/100%), `bio12` 50 to 75 (L* dips from 50 to 48
+  before rising), `rsdsmean` 25 to 88 and `scdur` 43 to 100. Decision: the
+  dark-to-light direction is kept the same across the non-thematic and control
+  ramps; the lightness span differs between them.
 - Neutral pair chosen at the same lightness span as the thematic pair, with the
   weakest association at the light end at that span (sunshine) or the weakest
   association at both ends (water, same dark end as the thematic pair).
@@ -88,6 +97,17 @@ text, colors, data), `components/sections/StudyMap.tsx` +
 - Observations with no value for the variable are not shown.
 - The study page always renders in the light theme (light basemap), whatever the
   system or saved setting (`FORCED_LIGHT_PATHS` in `hooks/useColorScheme*.ts`).
+- Basemap theme per variable (the page itself stays light): dark basemap for
+  temperature (`bio1`) and snow (`scdur`), light for precipitation, solar
+  radiation and the control (`basemap` in `studyVariables.ts`). It applies to that
+  variable's trial maps, welcome example and practice trials. Observed contrast
+  of the ramps against the flat basemap colors (light: land `#fafaf8`, water
+  `#d4dadc`; dark: land `#0e0e0e`, water `#2C353C`), share of the ramp below
+  3:1 (thematic light/dark, neutral light/dark): `bio1` 80%/20%, 53%/48%;
+  `bio12` 53%/49%, 82%/21%; `rsdsmean` 59%/41%, 59%/42%; `scdur` 85%/17%,
+  53%/48%; `cfvo` 58%/43%, 53%/48%. Decision: per-variable (not per-trial) so
+  the basemap is constant within a participant.
+- Justification: _to be written_
 - Map height follows the window height (window height minus 300 px, minimum 480).
 - Timer starts only when the block intro is dismissed and every map in the trial
   is drawn and settled (15 s timeout; unverified maps are logged as
@@ -208,6 +228,43 @@ text, colors, data), `components/sections/StudyMap.tsx` +
   an excluded participant stays excluded. Clearing browser storage or using
   another browser starts a new participant. One link is shared, so the server
   does not deduplicate people.
+- First screen (above the screening question): "This study is designed to be done
+  on a computer, so please do not do it on a phone."
+- Units question, after the screening and before the variable is assigned:
+  "Which units do you prefer?" with °F and inches (imperial) or °C and
+  millimeters (metric). It sets the legend and popup numbers for temperature and
+  precipitation; the other variables' units are the same either way. Colors do
+  not depend on it (positions on the scale are unchanged by a linear unit
+  change), and the fixed list and ground truths do not either. Decision: asked
+  because it may affect how participants read the values. Logged as `units` on
+  every response and kept in browser storage for resuming.
+- Justification: _to be written_
+- Welcome screen, after the screening, units question and variable assignment (and
+  before the first block intro; skipped when a session is resumed): "In this
+  study, you will be seeing maps showing occurrence data for various species of
+  plants. Each map represents an individual species. Each dot on the map denotes
+  an individual observation of where the plant has been found. The dot will be
+  colored corresponding to a certain environmental variable at that spot." then
+  "The variable you will be shown is <variable and brief description>. You can
+  interact with the map by panning, scrolling, and zooming. You can click on a dot
+  to see its value. Try interacting with the example map below:". Example map:
+  *Opuntia fragilis* (taxon `6SRLS`), cropped to North America (lon -130 to -60,
+  lat 25 to 60), neutral colormap with observed bounds, in the participant's
+  assigned variable and units, popups on. Variable descriptions are in
+  `studyVariables.ts` (`welcome`).
+- Justification: _to be written_
+- The welcome screen also has a callout after the first paragraph: "Note: the
+  colormap (the colors used for the variable) may change across trials."
+- Practice trial: each block's explanation slide has one practice trial of that
+  task under the explanation text (before the Start button), using species that
+  are not in the fixed list (single: *Viola striata* `7G3RQ`; comparison:
+  *Baptisia lactea* `KLQ5` vs *Oxytropis sericea* `8VBQD`; impression:
+  *Leucolepis acanthoneura* `VK42R`), the participant's assigned variable and
+  units, neutral colormap with observed bounds. Same controls as the real task
+  (click a dot and Next; F/J or the buttons; Yes/No, with no popups for the
+  impression task). The answer is not logged, and no correctness is shown, only
+  "Practice answer: ..." Decision: one practice trial per task, no feedback.
+- Justification: _to be written_
 - No bot protection beyond the link and rate limits (Cloudflare Turnstile not
   used for the pilot).
 - Justification: _to be written_

@@ -24,7 +24,9 @@ import { Button, PageScrollContainer } from '@/components';
 import { PageSurface } from '@/components/PageSurface';
 import { ThemedText } from '@/components/text/ThemedText';
 import { StudyMap } from '@/components/sections/StudyMap';
+import { StudyPractice } from '@/components/sections/StudyPractice';
 import type { StudySelection } from '@/components/sections/studyScoring';
+import { schemeFor } from '@/components/sections/studyDesign';
 import { buildSession } from '@/components/sections/studySession';
 import { introText, questionText } from '@/components/sections/studyText';
 import type { StudyTask } from '@/components/sections/studyTrials';
@@ -37,17 +39,27 @@ import { setMapDebug } from '@/components/sections/mapDebug';
 import { fetchEnvironmentVariables } from '@/data/api';
 import { BACKEND_BASE } from '@/data/apiShared';
 import type { EnvironmentVariableDefinition } from '@/data/types';
+import { Colors } from '@/constants/theme';
+import { useColorScheme } from '@/hooks/useColorScheme';
 import { useLocalSearchParams } from 'expo-router';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import React from 'react';
 
-const UNITS = 'imperial';
+type UnitSystem = 'imperial' | 'metric';
 /** Live study: trials per task block (each participant does every task, on the
  * one variable the server assigns them). */
 const LIVE_TRIALS_PER_BLOCK = 16;
 const MIN_MAP_HEIGHT = 480;
+// The welcome screen's example map: Opuntia fragilis, cropped to North America
+// (observations elsewhere are misidentifications), neutral colors, observed
+// bounds, in the participant's assigned variable.
+const EXAMPLE_TAXON_ID = '6SRLS';
+const EXAMPLE_VIEW_BOX = { lonMin: -130, lonMax: -60, latMin: 25, latMax: 60 };
+const EXAMPLE_SCHEME = schemeFor({ colormap: 'neutral', bounds: 'observed' });
 // Space the stage line, question, and answer controls take around the maps.
 const PAGE_CHROME_HEIGHT = 300;
+// Page space outside a centered screen's content area (header/padding).
+const CENTER_CHROME_HEIGHT = 120;
 const MAP_LABELS = ['Map A', 'Map B'];
 
 const newParticipantId = () =>
@@ -69,6 +81,8 @@ type SavedProgress = {
   screening?: 'passed' | 'excluded';
   /** The variable the server assigned (between-subjects). */
   variable?: StudyVariableId;
+  /** The unit system the participant chose. */
+  units?: UnitSystem;
   index: number;
 };
 
@@ -105,6 +119,7 @@ export default function StudyPage() {
     return () => setMapDebug(false);
   }, []);
   const { height: windowHeight } = useWindowDimensions();
+  const palette = Colors[useColorScheme() === 'dark' ? 'dark' : 'light'];
   const mapHeight = Math.max(MIN_MAP_HEIGHT, windowHeight - PAGE_CHROME_HEIGHT);
   const params = useLocalSearchParams<{
     variables?: string;
@@ -125,6 +140,13 @@ export default function StudyPage() {
       .filter(isVariableId);
     return parsed?.length ? parsed : undefined;
   }, [params.variables]);
+  const [units, setUnits] = React.useState<UnitSystem | null>(
+    saved?.units === 'imperial' || saved?.units === 'metric'
+      ? saved.units
+      : null,
+  );
+  // Only read once a participant is in a session (units are chosen first).
+  const unitSystem: UnitSystem = units ?? 'imperial';
   const [assigned, setAssigned] = React.useState<StudyVariableId | null>(
     saved?.variable && isVariableId(saved.variable) ? saved.variable : null,
   );
@@ -153,12 +175,18 @@ export default function StudyPage() {
   const [selection, setSelection] = React.useState<StudySelection | null>(null);
   const [submitError, setSubmitError] = React.useState<string | null>(null);
   const [acknowledgedBlock, setAcknowledgedBlock] = React.useState(-1);
+  // The welcome text and example map come first in the session (after the
+  // screening, units and assignment); a resumed session skips them.
+  const [welcomeDone, setWelcomeDone] = React.useState((saved?.index ?? 0) > 0);
+  const welcomeDoneRef = React.useRef(welcomeDone);
+  welcomeDoneRef.current = welcomeDone;
   // Before the session: check the study link, then the color-vision screening.
   const [phase, setPhase] = React.useState<
     | 'checking'
     | 'invalid'
     | 'screening'
     | 'excluded'
+    | 'units'
     | 'assigning'
     | 'assign-error'
     | 'session'
@@ -205,8 +233,9 @@ export default function StudyPage() {
   );
 
   React.useEffect(() => {
+    if (!units) return;
     let cancelled = false;
-    fetchEnvironmentVariables({ units: UNITS })
+    fetchEnvironmentVariables({ units })
       .then((vars) => {
         if (!cancelled) setVariableDefs(vars);
       })
@@ -216,11 +245,11 @@ export default function StudyPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [units]);
 
   // Ask the server which variable this participant gets (balanced across
   // participants, and the same answer again for the same id).
-  const assignVariable = () => {
+  const assignVariable = (chosenUnits: UnitSystem) => {
     if (urlVariables) {
       setPhase('session');
       return;
@@ -240,6 +269,7 @@ export default function StudyPage() {
         writeProgress(accessKey, {
           participantId,
           screening: 'passed',
+          units: chosenUnits,
           variable: body.variable,
           index: 0,
         });
@@ -260,8 +290,9 @@ export default function StudyPage() {
         if (cancelled) return;
         if (response.status === 403) setPhase('invalid');
         else if (saved?.screening === 'passed') {
-          if (saved.variable || urlVariables) setPhase('session');
-          else assignVariable();
+          if (!saved.units) setPhase('units');
+          else if (saved.variable || urlVariables) setPhase('session');
+          else assignVariable(saved.units);
         } else if (saved?.screening === 'excluded') setPhase('excluded');
         else setPhase('screening');
       })
@@ -281,10 +312,11 @@ export default function StudyPage() {
     writeProgress(accessKey, {
       participantId,
       screening: 'passed',
+      units: units ?? undefined,
       variable: assigned ?? undefined,
       index,
     });
-  }, [accessKey, participantId, assigned, index]);
+  }, [accessKey, participantId, units, assigned, index]);
 
   const answerScreening = (hasDeficiency: boolean) => {
     // Logged either way; a failed post never blocks the participant.
@@ -303,8 +335,18 @@ export default function StudyPage() {
       screening: hasDeficiency ? 'excluded' : 'passed',
       index: 0,
     });
-    if (hasDeficiency) setPhase('excluded');
-    else assignVariable();
+    setPhase(hasDeficiency ? 'excluded' : 'units');
+  };
+
+  const answerUnits = (chosen: UnitSystem) => {
+    setUnits(chosen);
+    writeProgress(accessKey, {
+      participantId,
+      screening: 'passed',
+      units: chosen,
+      index: 0,
+    });
+    assignVariable(chosen);
   };
 
   const tryStartTimer = () => {
@@ -426,7 +468,7 @@ export default function StudyPage() {
           })),
           variable: trial.variableId,
           isControl: getStudyVariable(trial.variableId).isControl,
-          units: UNITS,
+          units: unitSystem,
           conditions: trial.scheme,
           design: trial.design,
           question:
@@ -489,7 +531,7 @@ export default function StudyPage() {
   React.useEffect(() => {
     if (typeof window === 'undefined') return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (phaseRef.current !== 'session') return;
+      if (phaseRef.current !== 'session' || !welcomeDoneRef.current) return;
       if (event.repeat || event.ctrlKey || event.metaKey || event.altKey)
         return;
       if (introOpenRef.current) {
@@ -509,37 +551,57 @@ export default function StudyPage() {
     return (
       <PageSurface hideFooter>
         <PageScrollContainer>
-          <View style={styles.container}>
+          <CenteredScreen>
             {phase === 'checking' || phase === 'assigning' ? (
-              <ThemedText>Loading…</ThemedText>
+              <CenteredText>Loading…</CenteredText>
+            ) : phase === 'units' ? (
+              <>
+                <CenteredText>Which units do you prefer?</CenteredText>
+                <View style={styles.ratings}>
+                  <Button
+                    variant='primary'
+                    label='Imperial (°F, inches)'
+                    onPress={() => answerUnits('imperial')}
+                  />
+                  <Button
+                    variant='primary'
+                    label='Metric (°C, mm)'
+                    onPress={() => answerUnits('metric')}
+                  />
+                </View>
+              </>
             ) : phase === 'assign-error' ? (
-              <View style={styles.intro}>
-                <ThemedText>
+              <>
+                <CenteredText>
                   Something went wrong starting the study. Please try again.
-                </ThemedText>
+                </CenteredText>
                 <Button
                   variant='primary'
                   label='Try again'
-                  onPress={assignVariable}
+                  onPress={() => assignVariable(unitSystem)}
                 />
-              </View>
+              </>
             ) : phase === 'invalid' ? (
-              <ThemedText>
+              <CenteredText>
                 This study link is not valid. Please use the link you were sent.
-              </ThemedText>
+              </CenteredText>
             ) : phase === 'excluded' ? (
-              <ThemedText>
+              <CenteredText>
                 Thank you for your time. This study needs participants with
                 typical color vision, so we cannot continue.
-              </ThemedText>
+              </CenteredText>
             ) : (
-              <View style={styles.intro}>
-                <ThemedText>Before we begin</ThemedText>
-                <ThemedText>
+              <>
+                <CenteredText>Before we begin</CenteredText>
+                <CenteredText>
+                  This study is designed to be done on a computer, so please do
+                  not do it on a phone.
+                </CenteredText>
+                <CenteredText>
                   This study is about reading colors on maps. Do you have any
                   color vision deficiency (color blindness), for example
                   difficulty telling red from green?
-                </ThemedText>
+                </CenteredText>
                 <View style={styles.ratings}>
                   <Button
                     variant='primary'
@@ -552,8 +614,66 @@ export default function StudyPage() {
                     onPress={() => answerScreening(true)}
                   />
                 </View>
-              </View>
+              </>
             )}
+          </CenteredScreen>
+        </PageScrollContainer>
+      </PageSurface>
+    );
+  }
+
+  if (!welcomeDone && trials.length > 0) {
+    const welcomeVariable = getStudyVariable(trials[0].variableId);
+    const exampleVariable =
+      variableDefs?.find((v) => v.id === welcomeVariable.id) ?? null;
+    return (
+      <PageSurface hideFooter>
+        <PageScrollContainer>
+          <View style={styles.welcome}>
+            <View style={styles.welcomeText}>
+              <ThemedText>
+                In this study, you will be seeing maps showing occurrence data
+                for various species of plants. Each map represents an individual
+                species. Each dot on the map denotes an individual observation
+                of where the plant has been found. The dot will be colored
+                corresponding to a certain environmental variable at that spot.
+              </ThemedText>
+              <View
+                style={[
+                  styles.callout,
+                  { backgroundColor: palette.background.default.secondary },
+                ]}
+              >
+                <ThemedText>
+                  Note: the colormap (the colors used for the variable) may
+                  change across trials.
+                </ThemedText>
+              </View>
+              <ThemedText>
+                {`The variable you will be shown is ${welcomeVariable.welcome}. You can interact with the map by panning, scrolling, and zooming. You can click on a dot to see its value. Try interacting with the example map below:`}
+              </ThemedText>
+            </View>
+            <View style={styles.welcomeMap}>
+              {exampleVariable ? (
+                <StudyMap
+                  taxonId={EXAMPLE_TAXON_ID}
+                  variable={exampleVariable}
+                  units={unitSystem}
+                  scheme={EXAMPLE_SCHEME}
+                  legendRange='observed'
+                  viewBox={EXAMPLE_VIEW_BOX}
+                  height={mapHeight}
+                  basemap={welcomeVariable.basemap}
+                />
+              ) : (
+                <CenteredText>Loading…</CenteredText>
+              )}
+            </View>
+            <Button
+              variant='primary'
+              label='Continue'
+              onPress={() => setWelcomeDone(true)}
+            />
           </View>
         </PageScrollContainer>
       </PageSurface>
@@ -564,9 +684,9 @@ export default function StudyPage() {
     return (
       <PageSurface hideFooter>
         <PageScrollContainer>
-          <View style={styles.container}>
-            <ThemedText>Thank you — that was the last one.</ThemedText>
-          </View>
+          <CenteredScreen>
+            <CenteredText>Thank you — that was the last one.</CenteredText>
+          </CenteredScreen>
         </PageScrollContainer>
       </PageSurface>
     );
@@ -576,7 +696,31 @@ export default function StudyPage() {
   return (
     <PageSurface hideFooter>
       <PageScrollContainer>
-        <View style={styles.container}>
+        {introOpen ? (
+          <View style={styles.welcome}>
+            <View style={styles.welcomeText}>
+              <CenteredText>{intro.heading}</CenteredText>
+              {intro.lines.map((line) => (
+                <CenteredText key={line}>{line}</CenteredText>
+              ))}
+            </View>
+            {variableDef ? (
+              <StudyPractice
+                key={trial.blockIndex}
+                task={trial.task}
+                variableId={trial.variableId}
+                variable={variableDef}
+                units={unitSystem}
+                height={Math.min(mapHeight, 420)}
+              />
+            ) : null}
+            <Button variant='primary' label='Start' onPress={dismissIntro} />
+            <CenteredText>(or press Enter)</CenteredText>
+          </View>
+        ) : null}
+        {/* While the intro is up the trial stays mounted but collapsed, so the
+            maps load in the background. */}
+        <View style={[styles.container, introOpen && styles.collapsed]}>
           <ThemedText>
             {`${
               trial.stageCount > 1
@@ -584,25 +728,9 @@ export default function StudyPage() {
                 : `Part ${trial.blockIndex + 1} of ${trial.blockCount}`
             } · trial ${trial.indexInBlock + 1} of ${trial.blockLength}`}
           </ThemedText>
-          {introOpen ? (
-            <View style={styles.intro}>
-              <ThemedText>{intro.heading}</ThemedText>
-              {intro.lines.map((line) => (
-                <ThemedText key={line}>{line}</ThemedText>
-              ))}
-              <Button variant='primary' label='Start' onPress={dismissIntro} />
-              <ThemedText>(or press Enter)</ThemedText>
-            </View>
-          ) : (
-            <ThemedText>{questionText(trial)}</ThemedText>
-          )}
+          <ThemedText>{questionText(trial)}</ThemedText>
           {variableDef ? (
-            <View
-              style={[
-                styles.maps,
-                introOpen && { opacity: 0, pointerEvents: 'none' },
-              ]}
-            >
+            <View style={styles.maps}>
               {trial.species.map((s, slot) => (
                 <View key={slot} style={styles.slot}>
                   {question.kind === 'compare' ? (
@@ -613,12 +741,13 @@ export default function StudyPage() {
                     // every trial, so it isn't rebuilt (WebGL/tiles reloaded).
                     taxonId={s.taxonId}
                     variable={variableDef}
-                    units={UNITS}
+                    units={unitSystem}
                     scheme={trial.scheme}
                     legendRange='observed'
                     viewBox={s.viewBox}
                     prefetchTargets={upcoming}
                     height={mapHeight}
+                    basemap={getStudyVariable(trial.variableId).basemap}
                     target={
                       question.kind === 'extreme' ? question.target : undefined
                     }
@@ -633,54 +762,92 @@ export default function StudyPage() {
           ) : (
             <ThemedText>Loading…</ThemedText>
           )}
-          {!introOpen ? (
-            <View style={styles.questions}>
-              {question.kind === 'impression' ? (
-                <View style={styles.ratings}>
-                  <Button
-                    variant='primary'
-                    label='Yes (F)'
-                    onPress={() => answerWith(1)}
-                  />
-                  <Button
-                    variant='primary'
-                    label='No (J)'
-                    onPress={() => answerWith(0)}
-                  />
-                </View>
-              ) : question.kind === 'compare' ? (
+          <View style={styles.questions}>
+            {question.kind === 'impression' ? (
+              <View style={styles.ratings}>
+                <Button
+                  variant='primary'
+                  label='Yes (F)'
+                  onPress={() => answerWith(1)}
+                />
+                <Button
+                  variant='primary'
+                  label='No (J)'
+                  onPress={() => answerWith(0)}
+                />
+              </View>
+            ) : question.kind === 'compare' ? (
+              <ThemedText>F = Map A is higher, J = Map B is higher</ThemedText>
+            ) : (
+              <>
                 <ThemedText>
-                  F = Map A is higher, J = Map B is higher
+                  {selection
+                    ? `${formatSelection(selection, variableDef?.units ?? '')} Click another dot to change it, or press Next.`
+                    : 'No dot selected yet.'}
                 </ThemedText>
-              ) : (
-                <>
-                  <ThemedText>
-                    {selection
-                      ? `${formatSelection(selection, variableDef?.units ?? '')} Click another dot to change it, or press Next.`
-                      : 'No dot selected yet.'}
-                  </ThemedText>
-                  <Button
-                    variant='primary'
-                    label='Next'
-                    disabled={selection == null}
-                    onPress={() => void submit()}
-                  />
-                </>
-              )}
-              {submitError ? <ThemedText>{submitError}</ThemedText> : null}
-            </View>
-          ) : null}
+                <Button
+                  variant='primary'
+                  label='Next'
+                  disabled={selection == null}
+                  onPress={() => void submit()}
+                />
+              </>
+            )}
+            {submitError ? <ThemedText>{submitError}</ThemedText> : null}
+          </View>
         </View>
       </PageScrollContainer>
     </PageSurface>
   );
 }
 
+/** A screen with no map: its content centered both ways, in a narrow column. */
+function CenteredScreen({ children }: { children: React.ReactNode }) {
+  const { height } = useWindowDimensions();
+  return (
+    <View
+      style={[
+        styles.centerScreen,
+        { minHeight: Math.max(320, height - CENTER_CHROME_HEIGHT) },
+      ]}
+    >
+      <View style={styles.centerContent}>{children}</View>
+    </View>
+  );
+}
+
+function CenteredText({ children }: { children: React.ReactNode }) {
+  return <ThemedText style={styles.centerText}>{children}</ThemedText>;
+}
+
 const styles = StyleSheet.create({
   container: { gap: 16, padding: 16 },
-  intro: { gap: 12 },
+  collapsed: {
+    height: 0,
+    padding: 0,
+    overflow: 'hidden',
+    opacity: 0,
+    pointerEvents: 'none',
+  },
   maps: { flexDirection: 'row', flexWrap: 'wrap', gap: 16 },
   slot: { flex: 1, minWidth: 280, gap: 8 },
   questions: { gap: 12 },
-  ratings: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  ratings: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    justifyContent: 'center',
+  },
+  centerScreen: { alignItems: 'center', justifyContent: 'center', padding: 16 },
+  centerContent: {
+    width: '100%',
+    maxWidth: 560,
+    gap: 16,
+    alignItems: 'center',
+  },
+  centerText: { textAlign: 'center' },
+  welcome: { alignItems: 'center', gap: 16, padding: 16 },
+  welcomeText: { width: '100%', maxWidth: 720, gap: 12 },
+  callout: { padding: 12, borderRadius: 8 },
+  welcomeMap: { width: '100%', maxWidth: 960 },
 });

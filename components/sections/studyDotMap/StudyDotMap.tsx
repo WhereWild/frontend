@@ -31,6 +31,8 @@ type StudyDotMapProps = {
   /** Which dot is selected (ring + popup); null for none. */
   selectedId: string | null;
   height: number;
+  /** Basemap theme; defaults to the app's color scheme. */
+  basemap?: 'light' | 'dark';
   /** A dot was clicked, or its popup's close button - the caller toggles. */
   onPin: (id: string, lat: number, lon: number) => void;
   /** The CURRENT `dots` are drawn and the basemap for the view has loaded. */
@@ -48,12 +50,13 @@ export function StudyDotMap({
   dots,
   selectedId,
   height,
+  basemap,
   onPin,
   onDrawn,
   onKey,
 }: StudyDotMapProps) {
   const colorScheme = useColorScheme();
-  const mode = colorScheme === 'dark' ? 'dark' : 'light';
+  const mode = basemap ?? (colorScheme === 'dark' ? 'dark' : 'light');
   const palette = Colors[mode];
   const iframeRef = React.useRef<HTMLIFrameElement | null>(null);
   const [iframeLoaded, setIframeLoaded] = React.useState(false);

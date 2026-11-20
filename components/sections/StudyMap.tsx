@@ -71,6 +71,8 @@ type StudyMapProps = {
   prefetchTargets?: readonly PrefetchTarget[];
   /** A key was pressed while the map had focus. */
   onKey?: (key: string) => void;
+  /** Basemap theme override (see StudyDotMap). */
+  basemap?: 'light' | 'dark';
   /** Clicking a dot does nothing (no popup revealing its value). */
   noPopups?: boolean;
 };
@@ -100,6 +102,7 @@ export function StudyMap({
   onReady,
   prefetchTargets,
   onKey,
+  basemap,
   noPopups = false,
 }: StudyMapProps) {
   const { data, error } = useStudyData({
@@ -264,6 +267,7 @@ export function StudyMap({
         dots={dots}
         selectedId={selectedPoint?.catalogNumber ?? null}
         height={height}
+        basemap={basemap}
         onPin={handlePin}
         onDrawn={handleDrawn}
         onKey={onKey}
