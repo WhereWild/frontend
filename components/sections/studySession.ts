@@ -575,12 +575,6 @@ const fixedBlocks = (count: number): Block[] => {
   return blocks;
 };
 
-/** Debug only (app/study-pairs.tsx): every fixed-list trial of one task. */
-export const fixedTaskTrials = (count: number, task: StudyTask) =>
-  fixedBlocks(count)
-    .filter((b) => b.task === task)
-    .flatMap((b) => b.trials);
-
 /** A participant's session: the fixed list, personalized only by order.
  * Seeded by the participant id, so it can be rebuilt from the logged id. Every
  * trial keeps its fixed-list condition; stage order, task order within a stage and trial order within a
