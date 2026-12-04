@@ -103,7 +103,10 @@ export const STUDY_VARIABLES: StudyVariable[] = [
 
 /** The variables the live study assigns and builds sessions for. The others stay
  * defined for the debug page. */
-export const ACTIVE_STUDY_VARIABLE_IDS: StudyVariableId[] = ['bio1', 'rsdsmean'];
+export const ACTIVE_STUDY_VARIABLE_IDS: StudyVariableId[] = [
+  'bio1',
+  'rsdsmean',
+];
 
 export const ACTIVE_STUDY_VARIABLES: StudyVariable[] = STUDY_VARIABLES.filter(
   (v) => ACTIVE_STUDY_VARIABLE_IDS.includes(v.id),

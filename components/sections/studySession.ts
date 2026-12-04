@@ -300,8 +300,7 @@ const compareBlock = (
     let result = select(level, threshold, n, start);
     while (result.picked.length < n && Math.abs(threshold) < 1) {
       threshold =
-        Math.round((threshold + (level === 'high' ? -0.01 : 0.01)) * 100) /
-        100;
+        Math.round((threshold + (level === 'high' ? -0.01 : 0.01)) * 100) / 100;
       result = select(level, threshold, n, start);
     }
     return { ...result, threshold };
@@ -413,7 +412,11 @@ const impressionBlock = (
   const truthOf = (s: StageSpecies): 'high' | 'low' | null => {
     const p = percentiles.get(s.id);
     if (p == null) return null;
-    return p >= PREFERS_HIGH_FROM ? 'high' : p <= PREFERS_LOW_UNTIL ? 'low' : null;
+    return p >= PREFERS_HIGH_FROM
+      ? 'high'
+      : p <= PREFERS_LOW_UNTIL
+        ? 'low'
+        : null;
   };
   const pool = STAGE_SPECIES.filter(
     (s) => truthOf(s) != null && !used.has(s.id),
