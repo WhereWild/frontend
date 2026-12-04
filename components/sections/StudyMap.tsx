@@ -64,8 +64,10 @@ type StudyMapProps = {
   onSelect?: (selection: StudySelection | null) => void;
   /** Fires once THIS species' dots are drawn and the basemap has loaded - the
    * participant can actually see and use the map. `verified` is false when
-   * that was never confirmed and the wait timed out instead. */
-  onReady?: (verified: boolean) => void;
+   * that was never confirmed and the wait timed out instead.
+   * `meanColorPosition`: the average position (0..1 along the colormap) of the
+   * dots as drawn, or null when no dot has a value. */
+  onReady?: (verified: boolean, meanColorPosition: number | null) => void;
   /** Species (and the variable each will show) to preload in the background
    * - the upcoming trials. */
   prefetchTargets?: readonly PrefetchTarget[];
@@ -73,8 +75,13 @@ type StudyMapProps = {
   onKey?: (key: string) => void;
   /** Basemap theme override (see StudyDotMap). */
   basemap?: 'light' | 'dark';
+  /** 'flat': no basemap (see StudyDotMap). */
+  background?: 'map' | 'flat';
   /** Clicking a dot does nothing (no popup revealing its value). */
   noPopups?: boolean;
+  /** Keep the loading cover up even once this map is ready (e.g. until the
+   * other map of a comparison is ready too). */
+  hold?: boolean;
 };
 
 const NO_DATA_COLOR = 'rgba(255,255,255,0.5)';
@@ -103,7 +110,9 @@ export function StudyMap({
   prefetchTargets,
   onKey,
   basemap,
+  background,
   noPopups = false,
+  hold = false,
 }: StudyMapProps) {
   const { data, error } = useStudyData({
     taxonId,
@@ -198,28 +207,49 @@ export function StudyMap({
     });
   }, [occurrences, observationValues, activeColormap, variable.units]);
 
+  const meanColorPosition = React.useMemo(() => {
+    if (!activeColormap || !observationValues) return null;
+    let sum = 0;
+    let n = 0;
+    occurrences.forEach((occ) => {
+      const value = observationValues.get(String(occ.catalogNumber));
+      if (value == null) return;
+      sum += safeGradientT(value, activeColormap.min, activeColormap.max);
+      n += 1;
+    });
+    return n ? sum / n : null;
+  }, [occurrences, observationValues, activeColormap]);
+
   // Settled = the map reported THIS species' dots drawn and its basemap
   // loaded. The trial only starts, and the cover only lifts, once settled,
   // with a fallback so a stalled map can't block a participant forever.
-  const [settled, setSettled] = React.useState<'verified' | 'timeout' | null>(
-    null,
-  );
-  React.useEffect(() => {
-    setSettled(null);
-  }, [shown]);
+  // Both are tied to the exact data they were reported for, so nothing carries
+  // over from the previous species or colors (no stale "settled" frame).
+  const [drawnDots, setDrawnDots] = React.useState<StudyDot[] | null>(null);
+  const [timedOutFor, setTimedOutFor] = React.useState<typeof shown>(null);
   React.useEffect(() => {
     if (!shown) return;
     const timer = setTimeout(() => {
       mapDebugLog('settle TIMEOUT - proceeding without verification', {
         taxonId,
       });
-      setSettled((current) => current ?? 'timeout');
+      setTimedOutFor(shown);
     }, SETTLE_TIMEOUT_MS);
     return () => clearTimeout(timer);
     // `shown` already changes with the taxon.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shown]);
-  const handleDrawn = React.useCallback(() => setSettled('verified'), []);
+  const settled: 'verified' | 'timeout' | null = !shown
+    ? null
+    : dots.length > 0 && drawnDots === dots
+      ? 'verified'
+      : timedOutFor === shown
+        ? 'timeout'
+        : null;
+  const handleDrawn = React.useCallback(
+    (drawn: StudyDot[] | null) => setDrawnDots(drawn),
+    [],
+  );
 
   React.useEffect(() => {
     mapDebugLog('StudyMap state', {
@@ -227,8 +257,10 @@ export function StudyMap({
       shown: shown ? shown.occurrences.length : null,
       settled: settled ?? 'no',
     });
-    if (shown && settled) onReady?.(settled === 'verified');
-  }, [shown, settled, onReady, taxonId]);
+    if (shown && settled) {
+      onReady?.(settled === 'verified', meanColorPosition);
+    }
+  }, [shown, settled, onReady, taxonId, meanColorPosition]);
 
   const handlePin = React.useCallback(
     (catalogNumber: string, lat: number, lon: number) => {
@@ -267,6 +299,7 @@ export function StudyMap({
   }
   if (!activeColormap) return null;
   const legend = buildStudyLegend(activeColormap, legendRange, observedRange);
+  const covered = settled == null || hold;
 
   return (
     <View style={styles.wrap}>
@@ -275,6 +308,7 @@ export function StudyMap({
         selectedId={selectedPoint?.catalogNumber ?? null}
         height={height}
         basemap={basemap}
+        background={background}
         onPin={handlePin}
         onDrawn={handleDrawn}
         onKey={onKey}
@@ -286,8 +320,8 @@ export function StudyMap({
         style={[
           styles.legendLayer,
           {
-            opacity: settled != null ? 1 : 0,
-            pointerEvents: settled != null ? 'box-none' : 'none',
+            opacity: covered ? 0 : 1,
+            pointerEvents: covered ? 'none' : 'box-none',
           },
         ]}
       >
@@ -298,7 +332,7 @@ export function StudyMap({
           barSvgStops={legend.barSvgStops}
         />
       </View>
-      {settled == null && display ? (
+      {covered && display ? (
         <View
           style={[
             styles.cover,

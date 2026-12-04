@@ -33,14 +33,20 @@ type StudyDotMapProps = {
   height: number;
   /** Basemap theme; defaults to the app's color scheme. */
   basemap?: 'light' | 'dark';
+  /** 'flat': no basemap, only a plain fill in the basemap's land color. */
+  background?: 'map' | 'flat';
   /** A dot was clicked, or its popup's close button - the caller toggles. */
   onPin: (id: string, lat: number, lon: number) => void;
-  /** The CURRENT `dots` are drawn and the basemap for the view has loaded. */
-  onDrawn: () => void;
+  /** These `dots` (the exact array posted) are drawn on the canvas and the
+   * basemap for the view has loaded; null when the map document was rebuilt
+   * and nothing is drawn yet. */
+  onDrawn: (dots: StudyDot[] | null) => void;
   /** A key was pressed while the map frame had focus (key events inside an
    * iframe never reach the page's own listeners). */
   onKey?: (key: string) => void;
 };
+
+const FLAT_LAND_COLOR = { light: '#fafaf8', dark: '#0e0e0e' } as const;
 
 /** Observation map for the visualization study: a small dedicated MapLibre
  * document (flat Mercator, raster basemap) that draws the dots itself from
@@ -51,6 +57,7 @@ export function StudyDotMap({
   selectedId,
   height,
   basemap,
+  background: backgroundMode = 'map',
   onPin,
   onDrawn,
   onKey,
@@ -75,29 +82,35 @@ export function StudyDotMap({
     };
   }, []);
 
-  const background = palette.background.default.tertiary;
+  const flat = backgroundMode === 'flat';
+  // Flat uses the basemap's own land color, so dot contrast matches the map.
+  const background = flat
+    ? FLAT_LAND_COLOR[mode]
+    : palette.background.default.tertiary;
   // Built once per basemap mode, so the iframe (and its WebGL map) persists
   // across species; swapping species only posts new dots.
   const html = React.useMemo(
     () =>
-      basemapReady
+      basemapReady || flat
         ? buildStudyDotMapHtml({
-            tileUrl: getMapTileUrlTemplate(mode, 'default'),
+            tileUrl: flat ? null : getMapTileUrlTemplate(mode, 'default'),
             attribution: MAP_TILE_ATTRIBUTION,
             maxZoom: MAP_TILE_MAX_ZOOM,
             background,
           })
         : null,
-    [basemapReady, mode, background],
+    [basemapReady, flat, mode, background],
   );
   React.useEffect(() => {
     setIframeLoaded(false);
+    onDrawnRef.current(null);
   }, [html]);
 
   // Each dots change gets a token; only the newest token's "drawn" report is
   // forwarded, so a late report for a previous species can't release a newer
   // trial.
   const tokenRef = React.useRef(0);
+  const postedDotsRef = React.useRef<StudyDot[] | null>(null);
   const onPinRef = React.useRef(onPin);
   onPinRef.current = onPin;
   const onDrawnRef = React.useRef(onDrawn);
@@ -112,6 +125,7 @@ export function StudyDotMap({
   React.useEffect(() => {
     if (!iframeLoaded || dots.length === 0) return;
     tokenRef.current += 1;
+    postedDotsRef.current = dots;
     post({
       type: 'studyPoints',
       token: tokenRef.current,
@@ -148,9 +162,10 @@ export function StudyDotMap({
         onPinRef.current(data.id, data.lat, data.lon);
       } else if (
         data.type === 'studyDrawn' &&
-        data.token === tokenRef.current
+        data.token === tokenRef.current &&
+        postedDotsRef.current
       ) {
-        onDrawnRef.current();
+        onDrawnRef.current(postedDotsRef.current);
       }
     };
     window.addEventListener('message', handler);

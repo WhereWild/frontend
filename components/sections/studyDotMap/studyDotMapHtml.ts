@@ -20,7 +20,8 @@
 //                                  had focus (keyboard answers still work)
 
 export type StudyDotMapConfig = {
-  tileUrl: string;
+  /** Raster basemap tiles; null for a flat background with no basemap. */
+  tileUrl: string | null;
   attribution: string;
   maxZoom: number;
   /** Basemap surface color shown while tiles load. */
@@ -56,18 +57,15 @@ export const buildStudyDotMapHtml = (config: StudyDotMapConfig): string => {
   var HIT_RADIUS = 9;
   var MAX_DRAWN_WAIT_MS = 4000;
 
+  var sources = {};
+  var layers = [{ id: 'bg', type: 'background', paint: { 'background-color': CFG.background } }];
+  if (CFG.tileUrl) {
+    sources.basemap = { type: 'raster', tiles: [CFG.tileUrl], tileSize: 256, maxzoom: CFG.maxZoom, attribution: CFG.attribution };
+    layers.push({ id: 'basemap', type: 'raster', source: 'basemap' });
+  }
   var map = new maplibregl.Map({
     container: 'map',
-    style: {
-      version: 8,
-      sources: {
-        basemap: { type: 'raster', tiles: [CFG.tileUrl], tileSize: 256, maxzoom: CFG.maxZoom, attribution: CFG.attribution }
-      },
-      layers: [
-        { id: 'bg', type: 'background', paint: { 'background-color': CFG.background } },
-        { id: 'basemap', type: 'raster', source: 'basemap' }
-      ]
-    },
+    style: { version: 8, sources: sources, layers: layers },
     center: [0, 20],
     zoom: 2,
     maxZoom: CFG.maxZoom,
@@ -75,7 +73,7 @@ export const buildStudyDotMapHtml = (config: StudyDotMapConfig): string => {
     dragRotate: false,
     pitchWithRotate: false,
     maxPitch: 0,
-    attributionControl: { compact: true }
+    attributionControl: CFG.tileUrl ? { compact: true } : false
   });
   map.touchZoomRotate.disableRotation();
   map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');

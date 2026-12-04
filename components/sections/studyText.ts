@@ -11,6 +11,14 @@ import {
   type StudyVariable,
 } from '@/components/sections/studyVariables';
 
+const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** The two answer labels of the impression task, F first. */
+export const preferenceLabels = (variable: StudyVariable): [string, string] => [
+  capitalize(variable.preference.low),
+  capitalize(variable.preference.high),
+];
+
 export const questionText = (
   trial: Pick<StudyTrial, 'variableId' | 'question'>,
 ): string => {
@@ -19,7 +27,8 @@ export const questionText = (
     return `Which species' observations have the higher average ${variable.average}? Press F for Map A or J for Map B.`;
   }
   if (trial.question.kind === 'impression') {
-    return `Can this species tolerate ${variable.tolerance[trial.question.pole]}? Press F for Yes or J for No.`;
+    const { low, high } = variable.preference;
+    return `Does this species prefer ${low} or ${high} conditions? Press F for ${capitalize(low)} or J for ${capitalize(high)}.`;
   }
   return `${variable.extremePrompt[trial.question.target]} Click that dot on the map.`;
 };
@@ -35,11 +44,9 @@ export const introText = (
   lines:
     trial.task === 'impression' && trial.question.kind === 'impression'
       ? [
-          trial.partIndex > 0
-            ? 'This part switches the question.'
-            : `The map shows where one species was observed, colored by ${variable.average}.`,
-          `${trial.partIndex > 0 ? 'Every question is now' : 'In this part, every question is'} about ${variable.tolerance[trial.question.pole]}. Judging from where it was observed, decide whether the species can tolerate that condition.`,
-          'Press F for Yes, J for No. Answer as quickly as you can while staying accurate.',
+          `The map shows where one species was observed, colored by ${variable.average}.`,
+          `Judging from where it was observed, decide whether the species prefers ${variable.preference.low} or ${variable.preference.high} conditions.`,
+          `Press F for ${capitalize(variable.preference.low)}, J for ${capitalize(variable.preference.high)}. Answer as quickly as you can while staying accurate.`,
           `${trial.blockLength} species.`,
         ]
       : trial.task === 'compare'

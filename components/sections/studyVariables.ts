@@ -22,9 +22,8 @@ export type StudyVariable = {
   welcome: string;
   /** Noun phrase for the comparison task: "...the higher average <this>". */
   average: string;
-  /** Impression task: what the species is asked about tolerating, at the
-   * variable's high and low ends ("can this species tolerate <this>?"). */
-  tolerance: { high: string; low: string };
+  /** Impression task: "Does this species prefer <low> or <high> conditions?" */
+  preference: { low: string; high: string };
 };
 
 export const STUDY_VARIABLES: StudyVariable[] = [
@@ -40,7 +39,7 @@ export const STUDY_VARIABLES: StudyVariable[] = [
     average: 'annual mean temperature',
     welcome:
       'annual mean temperature, the average temperature at that spot over the year',
-    tolerance: { high: 'hot conditions', low: 'cold conditions' },
+    preference: { low: 'cold', high: 'warm' },
   },
   {
     id: 'bio12',
@@ -54,7 +53,7 @@ export const STUDY_VARIABLES: StudyVariable[] = [
     average: 'annual precipitation',
     welcome:
       'annual precipitation, the total rain and snow that falls at that spot in a year',
-    tolerance: { high: 'wet conditions', low: 'dry conditions' },
+    preference: { low: 'dry', high: 'wet' },
   },
   {
     id: 'rsdsmean',
@@ -68,10 +67,7 @@ export const STUDY_VARIABLES: StudyVariable[] = [
     average: 'solar radiation',
     welcome:
       'solar radiation, the average amount of sunlight reaching the ground at that spot, including the effect of clouds',
-    tolerance: {
-      high: 'very bright, sunny conditions',
-      low: 'dim, cloudy conditions',
-    },
+    preference: { low: 'dark', high: 'sunny' },
   },
   {
     id: 'scdur',
@@ -85,7 +81,7 @@ export const STUDY_VARIABLES: StudyVariable[] = [
     average: 'snow cover duration',
     welcome:
       'snow cover duration, the number of days per year the ground at that spot is covered by snow',
-    tolerance: { high: 'long, snowy winters', low: 'snow-free winters' },
+    preference: { low: 'snow-free', high: 'snowy' },
   },
   {
     id: 'cfvo',
@@ -101,9 +97,17 @@ export const STUDY_VARIABLES: StudyVariable[] = [
     average: 'coarse-fragment content of the soil',
     welcome:
       'coarse fragments in the soil, the share of the soil at that spot, by volume, made up of rocks and gravel',
-    tolerance: { high: 'rocky soil', low: 'fine, non-rocky soil' },
+    preference: { low: 'fine, non-rocky', high: 'rocky' },
   },
 ];
+
+/** The variables the live study assigns and builds sessions for. The others stay
+ * defined for the debug page. */
+export const ACTIVE_STUDY_VARIABLE_IDS: StudyVariableId[] = ['bio1', 'rsdsmean'];
+
+export const ACTIVE_STUDY_VARIABLES: StudyVariable[] = STUDY_VARIABLES.filter(
+  (v) => ACTIVE_STUDY_VARIABLE_IDS.includes(v.id),
+);
 
 export const getStudyVariable = (id: StudyVariableId): StudyVariable => {
   const found = STUDY_VARIABLES.find((v) => v.id === id);

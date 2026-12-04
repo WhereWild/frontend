@@ -18,16 +18,12 @@ export type StudyTask = 'single' | 'compare' | 'impression';
 export type StudyQuestion =
   | { kind: 'extreme'; target: ExtremeTarget }
   | {
-      /** "Can this species tolerate <the variable's high/low end>?" (yes/no).
-       * Yes when the species' own extreme on that side (1st percentile for
-       * 'low', 99th for 'high') is among the most extreme of all species. */
+      /** "Does this species prefer <low> or <high> conditions?" Correct answer:
+       * the end its mean is ranked at among the study species. */
       kind: 'impression';
-      pole: 'high' | 'low';
-      canTolerate: boolean;
-      /** The species' tolerance percentile (0-1, higher = more tolerant) and
-       * the extreme value it comes from. */
-      tolerancePercentile: number;
-      extremeValue: number;
+      prefers: 'high' | 'low';
+      /** The species' mean percentile among the study species (0-1). */
+      meanPercentile: number;
     }
   | {
       kind: 'compare';

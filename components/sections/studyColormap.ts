@@ -117,6 +117,37 @@ export const buildStudyColormap = (
             : 0.5 + (0.5 * (u - centerPos)) / (1 - centerPos);
         }
       : null;
+  // Debug blend: thematic color at the GLOBAL position mixed with the neutral
+  // colormap at the OBSERVED position, per value (so still one ramp over the
+  // observed range).
+  const blend = scheme.neutralBlend ?? 0;
+  if (
+    blend > 0 &&
+    scheme.colormap === 'thematic' &&
+    scheme.bounds === 'global' &&
+    observedRange
+  ) {
+    const neutral = NEUTRAL_STOPS[variable.id] ?? NAMED_STOPS.neutral;
+    const stopCount = 64;
+    const stops = Array.from({ length: stopCount }, (_, i) => {
+      const u = i / (stopCount - 1);
+      const value =
+        observedRange.min + u * (observedRange.max - observedRange.min);
+      const thematic = sampleStops(
+        baseStops,
+        (value - range.min) / (range.max - range.min || 1),
+      );
+      const observed = sampleStops(neutral, u);
+      return [0, 1, 2].map((c) =>
+        Math.round(thematic[c] * (1 - blend) + observed[c] * blend),
+      ) as [number, number, number];
+    });
+    return {
+      ...stopsColormap(stops),
+      min: observedRange.min,
+      max: observedRange.max,
+    };
+  }
   if (!scheme.observedLumSat) {
     return {
       ...stopsColormap(

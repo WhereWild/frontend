@@ -255,6 +255,10 @@ export type StudyScheme = {
   center: 'none' | 'zeroF' | 'freezingF' | 'fiftyF';
   lumSatChannels: 'both' | 'saturation';
   lumSatShape: 'sequential' | 'diverging';
+  /** Debug only: for thematic + global, blend this share (0..1) of the variable's
+   * neutral colormap (spread over the species' observed range) into the
+   * thematic color at the global position. 0 / unset = off. */
+  neutralBlend?: number;
 };
 
 // Observed min -> pale/muted, observed max -> dark/vivid. Tweak to taste.

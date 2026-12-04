@@ -64,6 +64,16 @@ const BASEMAP_OPTIONS: Option<'theme' | 'light' | 'dark'>[] = [
   { value: 'light', label: 'Light' },
   { value: 'dark', label: 'Dark' },
 ];
+const BACKGROUND_OPTIONS: Option<'map' | 'flat'>[] = [
+  { value: 'map', label: 'Basemap' },
+  { value: 'flat', label: 'Flat (no basemap, land color)' },
+];
+const BLEND_OPTIONS: Option<'off' | '25' | '50' | '75'>[] = [
+  { value: 'off', label: 'Off' },
+  { value: '25', label: '25% neutral' },
+  { value: '50', label: '50% neutral' },
+  { value: '75', label: '75% neutral' },
+];
 const DISTRIBUTION_OPTIONS: Option<'on' | 'off'>[] = [
   { value: 'off', label: 'Off (linear)' },
   { value: 'on', label: 'On (equal-area)' },
@@ -147,6 +157,7 @@ export default function StudyDebugPage() {
   const [basemap, setBasemap] = React.useState<'theme' | 'light' | 'dark'>(
     'theme',
   );
+  const [background, setBackground] = React.useState<'map' | 'flat'>('map');
   const [variableId, setVariableId] = React.useState(VARIABLE_OPTIONS[0].value);
   const [species, setSpecies] = React.useState<ParentTaxonSelection | null>(
     DEFAULT_SPECIES,
@@ -249,10 +260,34 @@ export default function StudyDebugPage() {
             onChange={setLegendRange}
           />
           <OptionRow
+            title='Blend neutral colormap into Thematic + Global (neutral spread over the observed range)'
+            options={BLEND_OPTIONS}
+            value={
+              scheme.neutralBlend
+                ? (String(Math.round(scheme.neutralBlend * 100)) as
+                    | '25'
+                    | '50'
+                    | '75')
+                : 'off'
+            }
+            onChange={(v) =>
+              setScheme((s) => ({
+                ...s,
+                neutralBlend: v === 'off' ? 0 : Number(v) / 100,
+              }))
+            }
+          />
+          <OptionRow
             title='Basemap (the study uses dark for temperature and snow)'
             options={BASEMAP_OPTIONS}
             value={basemap}
             onChange={setBasemap}
+          />
+          <OptionRow
+            title='Background'
+            options={BACKGROUND_OPTIONS}
+            value={background}
+            onChange={setBackground}
           />
           <OptionRow
             title='Units'
@@ -288,6 +323,7 @@ export default function StudyDebugPage() {
                   scheme={scheme}
                   legendRange={legendRange}
                   basemap={basemap === 'theme' ? undefined : basemap}
+                  background={background}
                 />
               ))}
             </View>

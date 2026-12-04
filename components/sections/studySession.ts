@@ -19,7 +19,6 @@ import {
   STUDY_CONDITIONS,
   type StudyCondition,
 } from '@/components/sections/studyDesign';
-import { STAGE_EXTREMES } from '@/components/sections/studyStageExtremes';
 import {
   STAGE_SPECIES,
   VARIABLE_POPULATION,
@@ -32,7 +31,7 @@ import type {
   StudyTrial,
 } from '@/components/sections/studyTrials';
 import {
-  STUDY_VARIABLES,
+  ACTIVE_STUDY_VARIABLES,
   type StudyVariableId,
 } from '@/components/sections/studyVariables';
 
@@ -53,12 +52,17 @@ const DIFF_SD_MAX = 3.5;
 const SPREAD_TOLERANCE = 0.5;
 const MAX_ENTROPY_GAP = 0.12;
 const MAX_N_RATIO = 2;
-// Adversarial pairs (preferred, no threshold): with each species colored on its
+// Adversarial pairs (at least MIN_ADVERSARIAL_SCORE): with each species colored on its
 // own observed range, the species with the LOWER mean should have its
 // observations crowded higher in its own range than the other has in its own
 // (adversarialScore below), so it looks hotter/wetter/... on the map. Region
 // diversity comes first, then the higher score.
 // Regions: the map window's center on a REGION_LON x REGION_LAT degree grid.
+// Half of each comparison block is pairs at least this adversarial, half at
+// most LOW_ADVERSARIAL_UNTIL (each eased per variable only when it cannot fill
+// its half, see compareBlock).
+const HIGH_ADVERSARIAL_FROM = 0.3;
+const LOW_ADVERSARIAL_UNTIL = -0.3;
 const REGION_LON = 30;
 const REGION_LAT = 20;
 
@@ -66,6 +70,21 @@ const regionOf = (s: StageSpecies): string => {
   const lon = (s.viewBox.lonMin + s.viewBox.lonMax) / 2;
   const lat = (s.viewBox.latMin + s.viewBox.latMax) / 2;
   return `${Math.floor(lon / REGION_LON)},${Math.floor(lat / REGION_LAT)}`;
+};
+
+/** Pick at random among the choices whose region is least used so far in the
+ * block, and count that region as used. */
+const pickLeastUsedRegion = (
+  choices: StageSpecies[],
+  regionUse: Map<string, number>,
+  random: () => number,
+): StageSpecies => {
+  const load = (sp: StageSpecies) => regionUse.get(regionOf(sp)) ?? 0;
+  const min = Math.min(...choices.map(load));
+  const least = choices.filter((sp) => load(sp) === min);
+  const species = least[Math.floor(random() * least.length)];
+  regionUse.set(regionOf(species), min + 1);
+  return species;
 };
 
 export type SessionOptions = {
@@ -101,14 +120,21 @@ const singleBlock = (
   used: Set<string>,
   target: ExtremeTarget,
 ): BlockTrial[] => {
-  const population = VARIABLE_POPULATION[variableId];
-  // "Very wide" species for this variable: spread in the top quartile.
+  // Species with a smaller range for this variable: spread in the second
+  // quartile (25th percentile to median) of the species with enough values.
+  const spreads = STAGE_SPECIES.flatMap((s) => {
+    const stats = s.stats[variableId];
+    return stats && stats.nv >= MIN_VALUES ? [stats.spread] : [];
+  }).sort((a, b) => a - b);
+  const quantile = (f: number) => spreads[Math.floor(f * (spreads.length - 1))];
+  const [spreadFrom, spreadTo] = [quantile(0.25), quantile(0.5)];
   const pool = STAGE_SPECIES.filter((s) => {
     const stats = s.stats[variableId];
     return (
       stats &&
       stats.nv >= MIN_VALUES &&
-      stats.spread >= population.spreadP75 &&
+      stats.spread >= spreadFrom &&
+      stats.spread <= spreadTo &&
       !used.has(s.id)
     );
   }).sort((a, b) => a.entropy - b.entropy);
@@ -121,11 +147,13 @@ const singleBlock = (
   );
   const rounds = Math.ceil(count / 4);
   const trials: BlockTrial[] = [];
+  const regionUse = new Map<string, number>();
   for (let round = 0; round < rounds; round += 1) {
     const conditions = shuffled(STUDY_CONDITIONS, random);
     quartiles.forEach((stratum, q) => {
-      const species = stratum[round];
-      if (!species || trials.length >= count) return;
+      const choices = stratum.filter((sp) => !used.has(sp.id));
+      if (!choices.length || trials.length >= count) return;
+      const species = pickLeastUsedRegion(choices, regionUse, random);
       used.add(species.id);
       const stats = species.stats[variableId];
       trials.push({
@@ -202,20 +230,11 @@ const compareBlock = (
     }),
     random,
   );
-  const pairs: { high: StageSpecies; low: StageSpecies; score: number }[] = [];
-  const taken = new Set<string>();
-  const addPair = (a: StageSpecies, b: StageSpecies, score: number) => {
-    taken.add(a.id);
-    taken.add(b.id);
-    const meanA = a.stats[variableId]?.mean ?? 0;
-    const meanB = b.stats[variableId]?.mean ?? 0;
-    pairs.push(
-      meanA > meanB ? { high: a, low: b, score } : { high: b, low: a, score },
-    );
-  };
-  // Every pair that passes the matching rules, then greedily the pair whose two
-  // regions have been used least so far (so the 16 pairs spread over the world),
-  // and among those the most adversarial one.
+  // Every pair that passes the matching rules. Half the block is high-
+  // adversarial pairs (score >= HIGH_ADVERSARIAL_FROM) and half very low ones
+  // (score <= LOW_ADVERSARIAL_UNTIL); each half is picked greedily: the pair
+  // whose two regions have been used least so far in the block (so the pairs
+  // spread over the world), and among those the most extreme score.
   const candidates: { a: StageSpecies; b: StageSpecies; score: number }[] = [];
   for (let i = 0; i < order.length; i += 1) {
     for (let j = i + 1; j < order.length; j += 1) {
@@ -223,37 +242,108 @@ const compareBlock = (
       if (score != null) candidates.push({ a: order[i], b: order[j], score });
     }
   }
-  const regionUse = new Map<string, number>();
-  const load = (c: { a: StageSpecies; b: StageSpecies }) =>
-    (regionUse.get(regionOf(c.a)) ?? 0) + (regionUse.get(regionOf(c.b)) ?? 0);
-  while (pairs.length < count) {
-    let best: (typeof candidates)[number] | null = null;
-    let bestLoad = Infinity;
-    for (const c of candidates) {
-      if (taken.has(c.a.id) || taken.has(c.b.id)) continue;
-      const l = load(c);
-      if (l < bestLoad || (l === bestLoad && best && c.score > best.score)) {
-        best = c;
-        bestLoad = l;
+  type Picked = {
+    picked: typeof candidates;
+    taken: Set<string>;
+    regionUse: Map<string, number>;
+  };
+  const select = (
+    level: 'high' | 'low',
+    threshold: number,
+    n: number,
+    start: Picked,
+  ): Picked => {
+    const picked: typeof candidates = [];
+    const taken = new Set(start.taken);
+    const regionUse = new Map(start.regionUse);
+    const load = (c: { a: StageSpecies; b: StageSpecies }) =>
+      (regionUse.get(regionOf(c.a)) ?? 0) + (regionUse.get(regionOf(c.b)) ?? 0);
+    const extremity = (score: number) => (level === 'high' ? score : -score);
+    while (picked.length < n) {
+      let best: (typeof candidates)[number] | null = null;
+      let bestLoad = Infinity;
+      for (const c of candidates) {
+        if (
+          extremity(c.score) < extremity(threshold) ||
+          taken.has(c.a.id) ||
+          taken.has(c.b.id)
+        ) {
+          continue;
+        }
+        const l = load(c);
+        if (
+          l < bestLoad ||
+          (l === bestLoad && best && extremity(c.score) > extremity(best.score))
+        ) {
+          best = c;
+          bestLoad = l;
+        }
       }
+      if (!best) break;
+      picked.push(best);
+      [best.a, best.b].forEach((sp) => {
+        taken.add(sp.id);
+        regionUse.set(regionOf(sp), (regionUse.get(regionOf(sp)) ?? 0) + 1);
+      });
     }
-    if (!best) break;
-    addPair(best.a, best.b, best.score);
-    [best.a, best.b].forEach((sp) =>
-      regionUse.set(regionOf(sp), (regionUse.get(regionOf(sp)) ?? 0) + 1),
-    );
-  }
-  taken.forEach((id) => used.add(id));
+    return { picked, taken, regionUse };
+  };
+  // A half that cannot be filled at its threshold has the threshold eased, in
+  // 0.01 steps toward the middle, until it can.
+  const fill = (
+    level: 'high' | 'low',
+    start: Picked,
+  ): Picked & { threshold: number } => {
+    const n = count / 2;
+    let threshold =
+      level === 'high' ? HIGH_ADVERSARIAL_FROM : LOW_ADVERSARIAL_UNTIL;
+    let result = select(level, threshold, n, start);
+    while (result.picked.length < n && Math.abs(threshold) < 1) {
+      threshold =
+        Math.round((threshold + (level === 'high' ? -0.01 : 0.01)) * 100) /
+        100;
+      result = select(level, threshold, n, start);
+    }
+    return { ...result, threshold };
+  };
+  const high = fill('high', {
+    picked: [],
+    taken: new Set(),
+    regionUse: new Map(),
+  });
+  const low = fill('low', high);
+  [...high.picked, ...low.picked].forEach(({ a, b }) => {
+    used.add(a.id);
+    used.add(b.id);
+  });
 
+  // Each condition gets the same number of high and of low pairs, and within
+  // each condition x level the higher species is on the left as often as on
+  // the right.
   const trials: BlockTrial[] = [];
-  for (let start = 0; start < pairs.length; start += 4) {
-    const block = pairs.slice(start, start + 4);
-    const conditions: StudyCondition[] = shuffled(STUDY_CONDITIONS, random);
-    const higherIndexes = shuffled<0 | 1>([0, 0, 1, 1], random);
-    block.forEach((pair, i) => {
-      const higherIndex = higherIndexes[i];
-      const [left, right] =
-        higherIndex === 0 ? [pair.high, pair.low] : [pair.low, pair.high];
+  (
+    [
+      ['high', high],
+      ['low', low],
+    ] as const
+  ).forEach(([level, group]) => {
+    const conditions = shuffled(
+      group.picked.map((_, i) => STUDY_CONDITIONS[i % STUDY_CONDITIONS.length]),
+      random,
+    );
+    const flips = STUDY_CONDITIONS.map(() => (random() < 0.5 ? 0 : 1));
+    const seen = new Map<StudyCondition, number>();
+    group.picked.forEach(({ a, b, score }, i) => {
+      const condition = conditions[i];
+      const k = seen.get(condition) ?? 0;
+      seen.set(condition, k + 1);
+      const higherIndex = ((k + flips[STUDY_CONDITIONS.indexOf(condition)]) %
+        2) as 0 | 1;
+      const [hi, lo] =
+        (a.stats[variableId]?.mean ?? 0) > (b.stats[variableId]?.mean ?? 0)
+          ? [a, b]
+          : [b, a];
+      const [left, right] = higherIndex === 0 ? [hi, lo] : [lo, hi];
       const ls = left.stats[variableId];
       const rs = right.stats[variableId];
       trials.push({
@@ -266,13 +356,15 @@ const compareBlock = (
           means: [ls?.mean ?? 0, rs?.mean ?? 0],
           cellMeans: [ls?.cellMean ?? 0, rs?.cellMean ?? 0],
         },
-        scheme: schemeFor(conditions[i]),
+        scheme: schemeFor(condition),
         design: {
-          condition: conditions[i],
+          condition,
           entropy: [left.entropy, right.entropy],
           spread: [ls?.spread, rs?.spread],
           relativeMean: [ls?.relativeMean, rs?.relativeMean],
-          adversarialScore: pair.score,
+          adversarialScore: score,
+          adversarialLevel: level,
+          adversarialThreshold: group.threshold,
           regions: [regionOf(left), regionOf(right)],
           valueCount: [ls?.nv, rs?.nv],
           poolObservationCount: [left.n, right.n],
@@ -280,53 +372,34 @@ const compareBlock = (
         },
       });
     });
-  }
+  });
   return shuffled(trials, random);
 };
 
-// Impression task ground truth: a species' tolerance percentile (0-1, higher =
-// more tolerant) of the variable's low or high end, ranked against every plant
-// species (studyStageExtremes.ts). A species is "yes" at >= TOLERANT_FROM and
-// "no" at <= INTOLERANT_UNTIL; the middle is never used, so every answer has a
-// clear ground truth without needing extreme tails.
-const TOLERANT_FROM = 0.9;
-const INTOLERANT_UNTIL = 0.1;
+// Impression task ("Does this species prefer <low> or <high> conditions?")
+// ground truth: the species' mean, ranked among the study species with enough
+// values. 'high' when the rank is at least PREFERS_HIGH_FROM, 'low' at most
+// PREFERS_LOW_UNTIL; the middle is never used.
+const PREFERS_HIGH_FROM = 0.8;
+const PREFERS_LOW_UNTIL = 0.2;
 
-// Exception: the snow-duration low end ("snow-free winters"). Most species'
-// 1st percentile is exactly 0 days, a huge tie, so a percentile rule would call
-// a species with 0.3 days "no" and one with 0 "yes". There the answer is defined
-// on the days themselves: yes at <= SNOW_FREE_YES_AT_MOST (literally snow-free),
-// no at >= SNOW_FREE_NO_AT_LEAST (snow cover everywhere it occurs for at least a
-// month), nothing in between. See docs/study-ground-truth.md.
-const SNOW_FREE_YES_AT_MOST = 0;
-const SNOW_FREE_NO_AT_LEAST = 30;
-
-// Variables whose low-end question is not asked (nearly every species tolerates
-// the low end: snow-free winters, fine soil), so all four questions of a round
-// are about the high end.
-const HIGH_END_ONLY = new Set<StudyVariableId>(['cfvo']);
-
-type Tolerance = {
-  low: number;
-  high: number;
-  lowValue: number;
-  highValue: number;
-};
-
-const tolerancesFor = (variableId: StudyVariableId): Map<string, Tolerance> => {
-  const result = new Map<string, Tolerance>();
-  STAGE_SPECIES.forEach((s) => {
+/** Each species' mean percentile (0..1, mid-rank for ties) for the variable. */
+const meanPercentiles = (variableId: StudyVariableId): Map<string, number> => {
+  const rows = STAGE_SPECIES.flatMap((s) => {
     const stats = s.stats[variableId];
-    const extremes = STAGE_EXTREMES[s.id]?.[variableId];
-    if (stats && stats.nv >= MIN_VALUES && extremes) {
-      result.set(s.id, {
-        low: extremes.lowTolerance,
-        high: extremes.highTolerance,
-        lowValue: extremes.low,
-        highValue: extremes.high,
-      });
-    }
-  });
+    return stats && stats.nv >= MIN_VALUES && stats.relativeMean != null
+      ? [{ id: s.id, mean: stats.mean }]
+      : [];
+  }).sort((a, b) => a.mean - b.mean);
+  const result = new Map<string, number>();
+  let i = 0;
+  while (i < rows.length) {
+    let j = i;
+    while (j + 1 < rows.length && rows[j + 1].mean === rows[i].mean) j += 1;
+    const rank = (i + j) / 2 / Math.max(1, rows.length - 1);
+    for (let k = i; k <= j; k += 1) result.set(rows[k].id, rank);
+    i = j + 1;
+  }
   return result;
 };
 
@@ -335,44 +408,60 @@ const impressionBlock = (
   count: number,
   random: () => number,
   used: Set<string>,
-  pole: 'low' | 'high',
 ): BlockTrial[] => {
-  const tolerances = tolerancesFor(variableId);
+  const percentiles = meanPercentiles(variableId);
+  const truthOf = (s: StageSpecies): 'high' | 'low' | null => {
+    const p = percentiles.get(s.id);
+    if (p == null) return null;
+    return p >= PREFERS_HIGH_FROM ? 'high' : p <= PREFERS_LOW_UNTIL ? 'low' : null;
+  };
   const pool = STAGE_SPECIES.filter(
-    (s) => tolerances.has(s.id) && !used.has(s.id),
+    (s) => truthOf(s) != null && !used.has(s.id),
   ).sort((a, b) => a.entropy - b.entropy);
   const quartileOf = new Map(
     pool.map((s, i) => [s.id, Math.floor((4 * i) / pool.length)]),
   );
-  // Every (condition x correct answer) cell gets the same number of trials
-  // (2 each at 16), so no condition has more yes than no answers.
+  // Every condition x correct answer x adversarial level cell gets the same
+  // number of trials (one each at 16).
   const cells = STUDY_CONDITIONS.flatMap((condition) =>
-    [true, false].map((truth) => ({ condition, truth })),
+    (['high', 'low'] as const).flatMap((truth) =>
+      (['high', 'low'] as const).map((level) => ({ condition, truth, level })),
+    ),
   );
   const plan = shuffled(
     Array.from({ length: Math.ceil(count / cells.length) }, () => cells).flat(),
     random,
   ).slice(0, count);
+  // Adversarial score: how much the species' observed-bounds colors point to
+  // the wrong answer. "Looks high" is where its mean sits in its own range
+  // (relativeMean) past the middle; the score is that for a 'low' species and
+  // its negative for a 'high' one (-0.5..0.5).
+  const adversarial = (species: StageSpecies, truth: 'high' | 'low') => {
+    const looksHigh = (species.stats[variableId]?.relativeMean ?? 0.5) - 0.5;
+    return truth === 'high' ? -looksHigh : looksHigh;
+  };
   const trials: BlockTrial[] = [];
+  const regionUse = new Map<string, number>();
   plan.forEach((slot, i) => {
     const q = i % 4;
-    const fits = pool.filter((s) => {
-      if (used.has(s.id)) return false;
-      const tolerance = tolerances.get(s.id)!;
-      if (variableId === 'scdur' && pole === 'low') {
-        return slot.truth
-          ? tolerance.lowValue <= SNOW_FREE_YES_AT_MOST
-          : tolerance.lowValue >= SNOW_FREE_NO_AT_LEAST;
-      }
-      const t = tolerance[pole];
-      return slot.truth ? t >= TOLERANT_FROM : t <= INTOLERANT_UNTIL;
-    });
+    // Relative levels: only the most (high) or least (low) adversarial of the
+    // matching species, as many as this cell still has slots for.
+    const remaining = plan
+      .slice(i)
+      .filter((p) => p.truth === slot.truth && p.level === slot.level).length;
+    const sign = slot.level === 'high' ? 1 : -1;
+    const fits = pool
+      .filter((s) => !used.has(s.id) && truthOf(s) === slot.truth)
+      .sort(
+        (a, b) =>
+          sign * (adversarial(b, slot.truth) - adversarial(a, slot.truth)),
+      )
+      .slice(0, remaining);
     const inQuartile = fits.filter((s) => quartileOf.get(s.id) === q);
     const choices = inQuartile.length ? inQuartile : fits;
     if (!choices.length) return;
-    const species = choices[Math.floor(random() * choices.length)];
+    const species = pickLeastUsedRegion(choices, regionUse, random);
     used.add(species.id);
-    const tolerance = tolerances.get(species.id)!;
     const stats = species.stats[variableId];
     trials.push({
       variableId,
@@ -380,10 +469,8 @@ const impressionBlock = (
       species: [toStudySpecies(species)],
       question: {
         kind: 'impression',
-        pole,
-        canTolerate: slot.truth,
-        tolerancePercentile: tolerance[pole],
-        extremeValue: pole === 'low' ? tolerance.lowValue : tolerance.highValue,
+        prefers: slot.truth,
+        meanPercentile: percentiles.get(species.id) ?? 0,
       },
       scheme: schemeFor(slot.condition),
       design: {
@@ -391,10 +478,9 @@ const impressionBlock = (
         entropy: species.entropy,
         entropyQuartile: (quartileOf.get(species.id) ?? 0) + 1,
         speciesMean: stats?.mean,
-        groundTruthRule:
-          variableId === 'scdur' && pole === 'low'
-            ? 'absolute-days'
-            : 'percentile',
+        relativeMean: stats?.relativeMean,
+        adversarialScore: adversarial(species, slot.truth),
+        adversarialLevel: slot.level,
         valueCount: stats?.nv,
         poolObservationCount: species.n,
         viewBox: species.viewBox,
@@ -407,13 +493,14 @@ const impressionBlock = (
 /** Seed of the fixed species list: every participant gets these species, pairs,
  * questions and answers. Changing it (or the selection code or data above)
  * changes the list. */
-export const FIXED_LIST_SEED = 'study-list-v2';
+export const FIXED_LIST_SEED = 'study-list-v3';
 
 /** Logged on every response (screening and trials) so rows from different
  * versions of the study design can be told apart. v1: the first pilot (three
  * tasks interleaving highest/lowest, 0.6/0.4 tolerance cutoffs). v2: two-part
- * single-species and impression tasks, 0.9/0.1 cutoffs, region-diverse pairs. */
-export const STUDY_DESIGN_VERSION = 'v2';
+ * single-species and impression tasks, 0.9/0.1 cutoffs, region-diverse pairs.
+ * v3: only temperature and solar radiation, fixed list rebuilt on the Dec 1 data. */
+export const STUDY_DESIGN_VERSION = 'v3';
 
 /** Randomize which part of a two-part task comes first, per participant. */
 const COUNTERBALANCE_PARTS = true;
@@ -439,8 +526,10 @@ type Block = {
  * the four conditions a block is balanced. */
 const buildFixedBlocks = (count: number): Block[] => {
   const random = seededRandom(`${FIXED_LIST_SEED}:${count}`);
+  // A two-part task gets half the trials per part, so every task has `count`.
+  const partCount = count / 2;
   const blocks: Block[] = [];
-  STUDY_VARIABLES.forEach(({ id: variableId }) => {
+  ACTIVE_STUDY_VARIABLES.forEach(({ id: variableId }) => {
     // A participant sees one variable, so a species only has to be unique within
     // that variable's blocks (and the scarce yes/no pools stay available).
     const used = new Set<string>();
@@ -453,7 +542,7 @@ const buildFixedBlocks = (count: number): Block[] => {
             variableId,
             task,
             part,
-            trials: singleBlock(variableId, count, random, used, part),
+            trials: singleBlock(variableId, partCount, random, used, part),
           }),
         );
       } else if (task === 'compare') {
@@ -464,17 +553,12 @@ const buildFixedBlocks = (count: number): Block[] => {
           trials: compareBlock(variableId, count, random, used),
         });
       } else {
-        const parts: ('high' | 'low')[] = HIGH_END_ONLY.has(variableId)
-          ? ['high']
-          : ['high', 'low'];
-        parts.forEach((part) =>
-          blocks.push({
-            variableId,
-            task,
-            part,
-            trials: impressionBlock(variableId, count, random, used, part),
-          }),
-        );
+        blocks.push({
+          variableId,
+          task,
+          part: null,
+          trials: impressionBlock(variableId, count, random, used),
+        });
       }
     });
   });
@@ -491,17 +575,16 @@ const fixedBlocks = (count: number): Block[] => {
   return blocks;
 };
 
-const conditionIndex = (condition: StudyCondition) =>
-  STUDY_CONDITIONS.findIndex(
-    (c) => c.colormap === condition.colormap && c.bounds === condition.bounds,
-  );
+/** Debug only (app/study-pairs.tsx): every fixed-list trial of one task. */
+export const fixedTaskTrials = (count: number, task: StudyTask) =>
+  fixedBlocks(count)
+    .filter((b) => b.task === task)
+    .flatMap((b) => b.trials);
 
-/** A participant's session: the fixed list, personalized only by order and by
- * which condition each species is shown in. Seeded by the participant id, so it
- * can be rebuilt from the logged id. Per participant (and block) the four
- * conditions are rotated by a random offset, so a species is shown in every
- * condition across participants; stage order, task order within a stage and
- * trial order within a block are shuffled. */
+/** A participant's session: the fixed list, personalized only by order.
+ * Seeded by the participant id, so it can be rebuilt from the logged id. Every
+ * trial keeps its fixed-list condition; stage order, task order within a stage and trial order within a
+ * block are shuffled. */
 export const buildSession = (
   participantId: string,
   options: SessionOptions = {},
@@ -510,7 +593,7 @@ export const buildSession = (
   const count = options.trialsPerBlock ?? TRIALS_PER_BLOCK;
   const taskChoices = options.tasks ?? ALL_TASKS;
   const variableIds = shuffled(
-    options.variables ?? STUDY_VARIABLES.map((v) => v.id),
+    options.variables ?? ACTIVE_STUDY_VARIABLES.map((v) => v.id),
     random,
   );
   const fixed = fixedBlocks(count);
@@ -529,27 +612,9 @@ export const buildSession = (
       // randomized per participant.
       const ordered = COUNTERBALANCE_PARTS ? shuffled(parts, random) : parts;
       ordered.forEach((block, partIndex) => {
-        const rotation = Math.floor(random() * STUDY_CONDITIONS.length);
-        const trials = block.trials.map((trial) => {
-          const base = trial.design.condition as StudyCondition;
-          const condition =
-            STUDY_CONDITIONS[
-              (conditionIndex(base) + rotation) % STUDY_CONDITIONS.length
-            ];
-          return {
-            ...trial,
-            scheme: schemeFor(condition),
-            design: {
-              ...trial.design,
-              condition,
-              fixedListCondition: base,
-              conditionRotation: rotation,
-            },
-          };
-        });
         blocks.push({
           variableId,
-          trials: shuffled(trials, random),
+          trials: shuffled(block.trials, random),
           partIndex,
           partCount: ordered.length,
         });

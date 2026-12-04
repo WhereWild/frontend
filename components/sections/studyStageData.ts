@@ -19,6 +19,7 @@
 // observations fall across the window's 16x16 cells (low = clustered).
 // Species whose window crosses the antimeridian are excluded.
 
+import { DATA_UNAVAILABLE_SPECIES } from '@/components/sections/studyDataUnavailable';
 import type { StudyVariableId } from '@/components/sections/studyVariables';
 
 export type StudyViewBox = {
@@ -1449,7 +1450,9 @@ const RAW: Raw[] = [
   ["ZRR8","Cruciata glabra",2085,0.506,-21.7969,48.5156,31.8029,60.1524,[2085,47.21,46.39,30.6,0.523],[2085,38.84,38.09,98.32,0.203],[2085,122.7,126.3,84.0,0.366],[2085,55.56,63.41,266.2,0.209],[2030,12.62,12.34,23.1,0.447]],
 ];
 
-export const STAGE_SPECIES: StageSpecies[] = RAW.map((row) => {
+export const STAGE_SPECIES: StageSpecies[] = RAW.filter(
+  (row) => !DATA_UNAVAILABLE_SPECIES.has(row[0]),
+).map((row) => {
   const [id, name, n, entropy, lonMin, lonMax, latMin, latMax, ...cells] = row;
   const stats: StageSpecies['stats'] = {};
   STAGE_VARIABLE_ORDER.forEach((variable, i) => {

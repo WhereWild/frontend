@@ -24,18 +24,24 @@ import { Button, PageScrollContainer } from '@/components';
 import { PageSurface } from '@/components/PageSurface';
 import { ThemedText } from '@/components/text/ThemedText';
 import { StudyMap } from '@/components/sections/StudyMap';
+import { StudyFeedback } from '@/components/sections/StudyFeedback';
 import { StudyPractice } from '@/components/sections/StudyPractice';
 import type { StudySelection } from '@/components/sections/studyScoring';
 import { schemeFor } from '@/components/sections/studyDesign';
 import {
   buildSession,
+  FIXED_LIST_SEED,
   STUDY_DESIGN_VERSION,
 } from '@/components/sections/studySession';
-import { introText, questionText } from '@/components/sections/studyText';
+import {
+  introText,
+  preferenceLabels,
+  questionText,
+} from '@/components/sections/studyText';
 import type { StudyTask } from '@/components/sections/studyTrials';
 import {
   getStudyVariable,
-  STUDY_VARIABLES,
+  ACTIVE_STUDY_VARIABLES,
   type StudyVariableId,
 } from '@/components/sections/studyVariables';
 import { setMapDebug } from '@/components/sections/mapDebug';
@@ -69,7 +75,7 @@ const newParticipantId = () =>
   `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 
 const isVariableId = (value: string): value is StudyVariableId =>
-  STUDY_VARIABLES.some((v) => v.id === value);
+  ACTIVE_STUDY_VARIABLES.some((v) => v.id === value);
 
 const formatSelection = (sel: StudySelection, units: string) =>
   sel.selected.value != null
@@ -90,7 +96,7 @@ type SavedProgress = {
 };
 
 const storageKey = (accessKey: string | undefined) =>
-  `ww-study-progress:${STUDY_DESIGN_VERSION}:${accessKey ?? ''}`;
+  `ww-study-progress:${STUDY_DESIGN_VERSION}:${FIXED_LIST_SEED}:${accessKey ?? ''}`;
 
 const readProgress = (accessKey: string | undefined): SavedProgress | null => {
   try {
@@ -129,7 +135,10 @@ export default function StudyPage() {
     tasks?: string;
     mode?: string;
     k?: string;
+    background?: string;
   }>();
+  // `?background=flat` (local testing): maps with no basemap.
+  const mapBackground = params.background === 'flat' ? 'flat' : 'map';
   const accessKey = typeof params.k === 'string' ? params.k : undefined;
   const saved = React.useRef(readProgress(accessKey)).current;
   const participantId = React.useRef(
@@ -206,6 +215,13 @@ export default function StudyPage() {
   // Maps whose wait for "drawn and verified" timed out; logged per response so
   // such trials can be excluded in analysis.
   const unverifiedMapsRef = React.useRef(new Set<string>());
+  // Each map's average color position (0..1 along the colormap, as drawn).
+  const colorPositionsRef = React.useRef(new Map<string, number | null>());
+  // Species whose map has reported ready; every map of a trial stays covered
+  // until all of them are (a comparison never shows one map before the other).
+  const [readyTaxa, setReadyTaxa] = React.useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const clicksRef = React.useRef<Click[]>([]);
   const choicesRef = React.useRef<Choice[]>([]);
   const submittingRef = React.useRef(false);
@@ -364,7 +380,16 @@ export default function StudyPage() {
     startedAtRef.current = Date.now();
   };
 
-  const markReady = (taxonId: string, verified: boolean) => {
+  const markReady = (
+    taxonId: string,
+    verified: boolean,
+    meanColorPosition: number | null,
+  ) => {
+    // Latest report wins: it matches what is on screen when the answer is sent.
+    colorPositionsRef.current.set(taxonId, meanColorPosition);
+    setReadyTaxa((current) =>
+      current.has(taxonId) ? current : new Set(current).add(taxonId),
+    );
     if (!trial || startedAtRef.current != null) return;
     readyMapsRef.current.add(taxonId);
     if (!verified) unverifiedMapsRef.current.add(taxonId);
@@ -411,13 +436,12 @@ export default function StudyPage() {
     if (!question) return null;
     if (question.kind === 'impression') {
       if (picked == null) return null;
+      const choice = picked === 1 ? 'high' : 'low';
       return {
-        saidYes: picked === 1,
-        canTolerate: question.canTolerate,
-        correct: (picked === 1) === question.canTolerate,
-        pole: question.pole,
-        tolerancePercentile: question.tolerancePercentile,
-        extremeValue: question.extremeValue,
+        choice,
+        prefers: question.prefers,
+        correct: choice === question.prefers,
+        meanPercentile: question.meanPercentile,
       };
     }
     if (question.kind === 'compare') {
@@ -454,6 +478,9 @@ export default function StudyPage() {
       question.kind === 'extreme'
         ? clicksRef.current.filter((c) => !c.deselected)
         : choicesRef.current;
+    const positions = trial.species.map(
+      (s) => colorPositionsRef.current.get(s.taxonId) ?? null,
+    );
     try {
       const response = await fetch(`${BACKEND_BASE}/study/responses`, {
         method: 'POST',
@@ -478,12 +505,26 @@ export default function StudyPage() {
           isControl: getStudyVariable(trial.variableId).isControl,
           units: unitSystem,
           conditions: trial.scheme,
-          design: trial.design,
+          design: {
+            ...trial.design,
+            meanColorPosition: positions,
+            // Comparison: the lower species' average color position minus the
+            // higher one's (positive = the colors point the wrong way).
+            ...(question.kind === 'compare'
+              ? {
+                  colorConflict:
+                    positions[0] != null && positions[1] != null
+                      ? positions[1 - question.higherIndex]! -
+                        positions[question.higherIndex]!
+                      : null,
+                }
+              : {}),
+          },
           question:
             question.kind === 'compare'
               ? { id: 'which-higher-on-average' }
               : question.kind === 'impression'
-                ? { id: 'can-tolerate', pole: question.pole }
+                ? { id: 'prefers-low-or-high' }
                 : { id: 'habitat-extreme', target: question.target },
           answer: buildAnswer(picked),
           timing: {
@@ -508,6 +549,8 @@ export default function StudyPage() {
       if (!response.ok) throw new Error(`Server responded ${response.status}`);
       readyMapsRef.current.clear();
       unverifiedMapsRef.current.clear();
+      colorPositionsRef.current.clear();
+      setReadyTaxa(new Set());
       allReadyRef.current = false;
       startedAtRef.current = null;
       clicksRef.current = [];
@@ -536,9 +579,9 @@ export default function StudyPage() {
     }
     const lower = key.toLowerCase();
     if (lower !== 'f' && lower !== 'j') return;
-    // Compare: F = Map A (0), J = Map B (1). Impression: F = Yes (1), J = No (0).
-    if (question.kind === 'impression') answerWith(lower === 'f' ? 1 : 0);
-    else answerWith(lower === 'f' ? 0 : 1);
+    // Compare: F = Map A (0), J = Map B (1). Impression: F = the low end (0),
+    // J = the high end (1).
+    answerWith(lower === 'f' ? 0 : 1);
   };
   const handleKeyRef = React.useRef(handleKey);
   handleKeyRef.current = handleKey;
@@ -680,6 +723,7 @@ export default function StudyPage() {
                   viewBox={EXAMPLE_VIEW_BOX}
                   height={mapHeight}
                   basemap={welcomeVariable.basemap}
+                  background={mapBackground}
                 />
               ) : (
                 <CenteredText>Loading…</CenteredText>
@@ -702,6 +746,13 @@ export default function StudyPage() {
         <PageScrollContainer>
           <CenteredScreen>
             <CenteredText>Thank you — that was the last one.</CenteredText>
+            <StudyFeedback
+              participantId={participantId}
+              accessKey={accessKey}
+              designVersion={STUDY_DESIGN_VERSION}
+              units={unitSystem}
+              variable={assigned}
+            />
           </CenteredScreen>
         </PageScrollContainer>
       </PageSurface>
@@ -765,13 +816,17 @@ export default function StudyPage() {
                     prefetchTargets={upcoming}
                     height={mapHeight}
                     basemap={getStudyVariable(trial.variableId).basemap}
+                    background={mapBackground}
                     target={
                       question.kind === 'extreme' ? question.target : undefined
                     }
                     onSelect={handleSelect}
-                    onReady={(verified) => markReady(s.taxonId, verified)}
+                    onReady={(verified, position) =>
+                      markReady(s.taxonId, verified, position)
+                    }
                     onKey={handleKey}
                     noPopups={question.kind === 'impression'}
+                    hold={!trial.species.every((t) => readyTaxa.has(t.taxonId))}
                   />
                 </View>
               ))}
@@ -784,13 +839,13 @@ export default function StudyPage() {
               <View style={styles.ratings}>
                 <Button
                   variant='primary'
-                  label='Yes (F)'
-                  onPress={() => answerWith(1)}
+                  label={`${preferenceLabels(getStudyVariable(trial.variableId))[0]} (F)`}
+                  onPress={() => answerWith(0)}
                 />
                 <Button
                   variant='primary'
-                  label='No (J)'
-                  onPress={() => answerWith(0)}
+                  label={`${preferenceLabels(getStudyVariable(trial.variableId))[1]} (J)`}
+                  onPress={() => answerWith(1)}
                 />
               </View>
             ) : question.kind === 'compare' ? (

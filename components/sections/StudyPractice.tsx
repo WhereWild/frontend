@@ -6,7 +6,10 @@ import { Button } from '@/components';
 import { StudyMap } from '@/components/sections/StudyMap';
 import { schemeFor } from '@/components/sections/studyDesign';
 import { STAGE_SPECIES } from '@/components/sections/studyStageData';
-import { questionText } from '@/components/sections/studyText';
+import {
+  preferenceLabels,
+  questionText,
+} from '@/components/sections/studyText';
 import type {
   StudyQuestion,
   StudyTask,
@@ -38,13 +41,7 @@ const PRACTICE_QUESTION: Record<StudyTask, StudyQuestion> = {
     means: [0, 0],
     cellMeans: [0, 0],
   },
-  impression: {
-    kind: 'impression',
-    pole: 'high',
-    canTolerate: true,
-    tolerancePercentile: 0,
-    extremeValue: 0,
-  },
+  impression: { kind: 'impression', prefers: 'high', meanPercentile: 0 },
 };
 const MAP_LABELS = ['Map A', 'Map B'];
 
@@ -78,15 +75,30 @@ export function StudyPractice({
       : PRACTICE_QUESTION[task];
   const [selected, setSelected] = React.useState(false);
   const [answer, setAnswer] = React.useState<string | null>(null);
+  const [lowLabel, highLabel] = preferenceLabels(getStudyVariable(variableId));
+  // Both comparison maps stay covered until both are ready.
+  const [readyIds, setReadyIds] = React.useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const markReady = React.useCallback(
+    (id: string) =>
+      setReadyIds((current) =>
+        current.has(id) ? current : new Set(current).add(id),
+      ),
+    [],
+  );
+  const allReady = species.every((s) => readyIds.has(s.id));
 
   const answerWithKey = React.useCallback(
     (key: string) => {
       const lower = key.toLowerCase();
       if (lower !== 'f' && lower !== 'j') return;
       if (task === 'compare') setAnswer(lower === 'f' ? 'Map A' : 'Map B');
-      else if (task === 'impression') setAnswer(lower === 'f' ? 'Yes' : 'No');
+      else if (task === 'impression') {
+        setAnswer(lower === 'f' ? lowLabel : highLabel);
+      }
     },
-    [task],
+    [task, lowLabel, highLabel],
   );
   React.useEffect(() => {
     if (task === 'single' || typeof window === 'undefined') return;
@@ -120,6 +132,8 @@ export function StudyPractice({
               onSelect={(selection) => setSelected(selection != null)}
               onKey={answerWithKey}
               noPopups={task === 'impression'}
+              onReady={() => markReady(s.id)}
+              hold={!allReady}
             />
           </View>
         ))}
@@ -128,13 +142,13 @@ export function StudyPractice({
         <View style={styles.buttons}>
           <Button
             variant='primary'
-            label='Yes (F)'
-            onPress={() => setAnswer('Yes')}
+            label={`${lowLabel} (F)`}
+            onPress={() => setAnswer(lowLabel)}
           />
           <Button
             variant='primary'
-            label='No (J)'
-            onPress={() => setAnswer('No')}
+            label={`${highLabel} (J)`}
+            onPress={() => setAnswer(highLabel)}
           />
         </View>
       ) : task === 'compare' ? (
