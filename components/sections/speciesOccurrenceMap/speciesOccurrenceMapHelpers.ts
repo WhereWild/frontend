@@ -47,6 +47,7 @@ export const TOGGLE_AUTO_ADAPT_MESSAGE_TYPE = 'toggleAutoAdapt';
 export const TILE_CLASSES_SYNC_MESSAGE_TYPE = 'tileClassesSync';
 export const POINT_STYLES_UPDATE_MESSAGE_TYPE = 'pointStylesUpdate';
 export const POINTS_UPDATE_MESSAGE_TYPE = 'pointsUpdate';
+export const POINTS_PATCH_MESSAGE_TYPE = 'pointsPatch';
 // Region drawing is driven entirely by an in-map icon control (see
 // SpeciesOccurrenceMap.html's DrawPolygonControl), not a prop — all four of
 // these are outbound-only (iframe -> parent), there's no matching "start
@@ -153,7 +154,6 @@ export const MAP_TILE_URL_TEMPLATE_DARK = () =>
 export const MAP_TILE_ATTRIBUTION =
   '&copy; <a href="https://carto.com/" target="_blank">CARTO</a>, &copy; <a href="https://openmaptiles.org/" target="_blank">OpenMapTiles</a> &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a>';
 export const MAP_TILE_MAX_ZOOM = 20;
-export const MAX_VISIBLE_UNCLUSTERED_OBSERVATIONS = 10000;
 
 export type MapTileMode = 'light' | 'dark';
 
@@ -169,7 +169,6 @@ const MAP_TEMPLATE_PLACEHOLDERS = {
   tileUrl: '__TILE_URL_JSON__',
   tileAttribution: '__TILE_ATTRIBUTION_JSON__',
   tileMaxZoom: '__TILE_MAX_ZOOM__',
-  maxVisibleUnclusteredObservations: '__MAX_VISIBLE_UNCLUSTERED_OBSERVATIONS__',
   points: '__POINTS_JSON__',
   palette: '__PALETTE_JSON__',
   highlightType: '__HIGHLIGHT_MESSAGE_TYPE_JSON__',
@@ -699,6 +698,32 @@ export const preparePointsForMapHtml = (
       varShape,
     };
   });
+};
+
+/** What to add to and remove from the map to go from one set of occurrences to
+ * another, or null if a full replacement is needed: a dot on both sides has a
+ * different value, or catalog numbers don't identify dots uniquely. */
+export const diffOccurrences = <T extends { catalogNumber: number | string }>(
+  previous: T[],
+  next: T[],
+  previousValues?: Map<string, number> | null,
+  nextValues?: Map<string, number> | null,
+): { added: T[]; removed: string[] } | null => {
+  const removed = new Set(previous.map((occ) => String(occ.catalogNumber)));
+  if (removed.size !== previous.length || removed.has('')) return null;
+  const seen = new Set<string>();
+  const added: T[] = [];
+  for (const occ of next) {
+    const catalog = String(occ.catalogNumber);
+    if (!catalog || seen.has(catalog)) return null;
+    seen.add(catalog);
+    if (!removed.delete(catalog)) {
+      added.push(occ);
+    } else if (previousValues?.get(catalog) !== nextValues?.get(catalog)) {
+      return null;
+    }
+  }
+  return { added, removed: [...removed] };
 };
 
 export type PointStyleUpdate = PointVarFields & { catalog: string };
@@ -1637,9 +1662,7 @@ const fillMapTemplatePlaceholders = (
   html = html
     .split(MAP_TEMPLATE_PLACEHOLDERS.tileMaxZoom)
     .join(String(MAP_TILE_MAX_ZOOM));
-  html = html
-    .split(MAP_TEMPLATE_PLACEHOLDERS.maxVisibleUnclusteredObservations)
-    .join(String(MAX_VISIBLE_UNCLUSTERED_OBSERVATIONS));
+  html = html;
   html = html
     .split(MAP_TEMPLATE_PLACEHOLDERS.points)
     .join(

@@ -210,7 +210,8 @@ type BuildMetaTextParams = {
   isCategorical: boolean;
   isCircular: boolean;
   selectedDensityRanges: DensitySelectionRange[];
-  rangeObservationCount: number;
+  /** Null while unknown. */
+  rangeObservationCount: number | null;
   observationCount: number | null | undefined;
   summaryCount: number | null | undefined;
   categoricalTotalSamples: number | null | undefined;
@@ -265,6 +266,7 @@ export const buildMetaText = ({
       }),
     );
 
+    if (rangeObservationCount == null) return `Selected range: ${rangeLabel}`;
     return `Selected range: ${rangeLabel} (${rangeObservationCount} of ${formatValue(resolvedObservationCount)} observations)`;
   }
 

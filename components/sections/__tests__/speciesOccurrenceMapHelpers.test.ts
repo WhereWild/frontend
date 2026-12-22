@@ -13,6 +13,7 @@ import {
   getLabelsOverlayTileUrl,
   getMapTileUrlTemplate,
   HIGHLIGHT_MESSAGE_TYPE,
+  diffOccurrences,
   isOpenExternalUrlEventFromFrame,
   isOpenExternalUrlMessage,
   isPinObservationEventFromFrame,
@@ -24,7 +25,6 @@ import {
   MAP_TILE_MAX_ZOOM,
   MAP_TILE_URL_TEMPLATE_DARK,
   MAP_TILE_URL_TEMPLATE_LIGHT,
-  MAX_VISIBLE_UNCLUSTERED_OBSERVATIONS,
   MAP_DOCUMENT_BASE_URL,
   PIN_OBSERVATION_MESSAGE_TYPE,
   OPEN_EXTERNAL_URL_MESSAGE_TYPE,
@@ -67,7 +67,7 @@ describe('speciesOccurrenceMapHelpers', () => {
     linkColor: '#466237',
   };
 
-  // The template now also inlines vendored Leaflet/MarkerCluster libraries as
+  // The template now also inlines vendored Leaflet libraries as
   // earlier <script> blocks (so the map works fully offline), so the map's
   // own logic is always the *last* inline script block, not the first.
   //
@@ -392,7 +392,6 @@ describe('speciesOccurrenceMapHelpers', () => {
         }),
       },
       popup: jest.fn(() => popup),
-      markerClusterGroup: jest.fn(() => makeLayer()),
       layerGroup: jest.fn(() => makeLayer()),
       SVG: {
         prototype: {
@@ -535,7 +534,7 @@ describe('speciesOccurrenceMapHelpers', () => {
 
   it('buildLeafletHtml replaces the runtime placeholders', () => {
     const html = buildLeafletHtml(
-      '__DOCUMENT_BASE_URL__|__REFERRER_POLICY__|__REFERRER_POLICY_JSON__|__TILE_URL_JSON__|__TILE_ATTRIBUTION_JSON__|__TILE_MAX_ZOOM__|__MAX_VISIBLE_UNCLUSTERED_OBSERVATIONS__|__POINTS_JSON__|__PALETTE_JSON__|__HIGHLIGHT_MESSAGE_TYPE_JSON__|__OPEN_EXTERNAL_URL_MESSAGE_TYPE_JSON__|__SELECTED_POINT_MESSAGE_TYPE_JSON__',
+      '__DOCUMENT_BASE_URL__|__REFERRER_POLICY__|__REFERRER_POLICY_JSON__|__TILE_URL_JSON__|__TILE_ATTRIBUTION_JSON__|__TILE_MAX_ZOOM__|__POINTS_JSON__|__PALETTE_JSON__|__HIGHLIGHT_MESSAGE_TYPE_JSON__|__OPEN_EXTERNAL_URL_MESSAGE_TYPE_JSON__|__SELECTED_POINT_MESSAGE_TYPE_JSON__',
       [{ latitude: 1, longitude: 2 }],
       markerPalette,
       getMapTileUrlTemplate('light'),
@@ -549,7 +548,6 @@ describe('speciesOccurrenceMapHelpers', () => {
     expect(html).toContain(JSON.stringify(getMapTileUrlTemplate('light')));
     expect(html).toContain(JSON.stringify(MAP_TILE_ATTRIBUTION));
     expect(html).toContain(String(MAP_TILE_MAX_ZOOM));
-    expect(html).toContain(String(MAX_VISIBLE_UNCLUSTERED_OBSERVATIONS));
     expect(html).toContain(JSON.stringify(HIGHLIGHT_MESSAGE_TYPE));
     expect(html).toContain(JSON.stringify(OPEN_EXTERNAL_URL_MESSAGE_TYPE));
     expect(html).toContain(JSON.stringify(SELECTED_POINT_MESSAGE_TYPE));
@@ -1183,12 +1181,9 @@ describe('speciesOccurrenceMapHelpers', () => {
     });
   });
 
-  it('opens a popup and hides the original marker for a matching plain (non-clustered) observation when selected, restoring it when cleared', () => {
-    // Regression test: below MAX_VISIBLE_UNCLUSTERED_OBSERVATIONS, markers
-    // are added directly to the map (not via clusterGroup) — this used to
-    // never get registered in markerEntries, so selecting one (e.g. from
-    // the below-map observation gallery) drew the highlight ring but never
-    // opened a popup.
+  it('opens a popup and hides the original marker for a matching observation when selected, restoring it when cleared', () => {
+    // Regression test: selecting (e.g. from the below-map observation
+    // gallery) used to draw the highlight ring but never open a popup.
     const templatePath = path.join(
       __dirname,
       '..',
@@ -1233,6 +1228,62 @@ describe('speciesOccurrenceMapHelpers', () => {
     });
 
     expect(map.addLayer).toHaveBeenCalledWith(originalMarker);
+  });
+
+  it('diffs occurrences, refusing when a shared one changed value', () => {
+    const occ = (catalogNumber: string) => ({ catalogNumber });
+    expect(diffOccurrences([occ('1'), occ('2')], [occ('2'), occ('3')])).toEqual(
+      { added: [occ('3')], removed: ['1'] },
+    );
+    expect(
+      diffOccurrences(
+        [occ('1')],
+        [occ('1')],
+        new Map([['1', 5]]),
+        new Map([['1', 6]]),
+      ),
+    ).toBeNull();
+    expect(diffOccurrences([occ('1'), occ('1')], [occ('1')])).toBeNull();
+  });
+
+  it('adds and removes only the markers that changed when points are swapped in place', () => {
+    const templatePath = path.join(
+      __dirname,
+      '..',
+      'speciesOccurrenceMap',
+      'SpeciesOccurrenceMap.html',
+    );
+    // Starts with no points at all, as a tiled taxon's map does.
+    const html = buildLeafletHtml(
+      readTemplateCached(templatePath),
+      [],
+      markerPalette,
+      getMapTileUrlTemplate('light'),
+    );
+    const harness = createLeafletHarness();
+    vm.runInNewContext(extractInlineScript(html), harness.context);
+    const map = (harness.context.L.map as jest.Mock).mock.results[0]?.value;
+    const send = (catalogNumbers: number[]) =>
+      harness.windowListeners.get('message')?.({
+        data: {
+          type: 'pointsUpdate',
+          preserveViewport: true,
+          points: catalogNumbers.map((catalogNumber) => ({
+            catalogNumber,
+            latitude: catalogNumber,
+            longitude: 20,
+          })),
+        },
+      });
+
+    send([1, 2]);
+    expect(harness.createdMarkers).toHaveLength(2);
+    const [first, second] = harness.createdMarkers;
+
+    send([2, 3]);
+    expect(harness.createdMarkers).toHaveLength(3);
+    expect(map.removeLayer).toHaveBeenCalledWith(first);
+    expect(map.removeLayer).not.toHaveBeenCalledWith(second);
   });
 
   it('aborts heatmap tile fetches when Leaflet unloads the tile', async () => {
@@ -1617,7 +1668,7 @@ describe('speciesOccurrenceMapHelpers', () => {
     expect(MAP_DOCUMENT_BASE_URL).toBe('https://wherewild.net/');
   });
 
-  it('exposes stable map transport constants for the self-hosted basemap and declustering', () => {
+  it('exposes stable map transport constants for the self-hosted basemap', () => {
     expect(MAP_REFERRER_POLICY).toBe('strict-origin-when-cross-origin');
     expect(MAP_TILE_URL_TEMPLATE_LIGHT()).toContain(
       '/api/basemap/standard-light/',
@@ -1628,7 +1679,6 @@ describe('speciesOccurrenceMapHelpers', () => {
     expect(MAP_TILE_ATTRIBUTION).not.toContain('Stadia');
     expect(MAP_TILE_ATTRIBUTION).toContain('CARTO');
     expect(MAP_TILE_MAX_ZOOM).toBe(20);
-    expect(MAX_VISIBLE_UNCLUSTERED_OBSERVATIONS).toBe(10000);
   });
 
   it('resolves a tile template for both light and dark map modes, no api_key (self-hosted)', () => {

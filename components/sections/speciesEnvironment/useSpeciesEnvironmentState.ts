@@ -72,6 +72,9 @@ type UseSpeciesEnvironmentStateParams = {
   } | null;
   /** When false, suppresses slice and category-sample network requests. */
   slicingEnabled?: boolean;
+  /** Overrides how many observations the selected range is said to match;
+   * null while unknown. */
+  slicedCount?: number | null;
   /** Accessibility color mode (colorblind/achromatopsia) — used for nominal
    * pinned/unobserved-category badge colors. Not used for ordinal variables
    * (see colormap below). */
@@ -156,6 +159,7 @@ export function useSpeciesEnvironmentState({
   units,
   pinnedObservation,
   slicingEnabled = true,
+  slicedCount,
   cbMode = null,
   colormap = null,
   initialChain,
@@ -778,7 +782,8 @@ export function useSpeciesEnvironmentState({
     isCategorical,
     isCircular: isCircularForMeta,
     selectedDensityRanges,
-    rangeObservationCount: rangeObservationItems.length,
+    rangeObservationCount:
+      slicedCount === undefined ? rangeObservationItems.length : slicedCount,
     observationCount: stats?.observationCount,
     summaryCount: summary?.count,
     categoricalTotalSamples: categoricalSummary?.totalSamples,

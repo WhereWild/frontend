@@ -36,6 +36,16 @@ describe('speciesDetailParser', () => {
     expect(parsed.taxonomyPath).toBe('Animalia > Chordata > Mammalia');
   });
 
+  it('passes through the flags that turn on the tiled observation map', () => {
+    const parsed = parseSpeciesApiDetail(
+      { large_taxon: true, occurrence_tiles: true },
+      baseNormalized,
+    );
+
+    expect(parsed.large_taxon).toBe(true);
+    expect(parsed.occurrence_tiles).toBe(true);
+  });
+
   it('falls back to description pending and parses sections from profile when provided', () => {
     const parsed = parseSpeciesApiDetail(
       {

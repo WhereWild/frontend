@@ -50,6 +50,7 @@ type SpeciesBasics = {
   rank?: string | null;
   taxon_rank?: string | null;
   large_taxon?: boolean;
+  occurrence_tiles?: boolean;
 };
 
 type SpeciesRouteParams = {
@@ -135,6 +136,7 @@ const buildSpeciesPageData = (
         ? payload.taxon_rank.toUpperCase()
         : null,
     largeTaxon: payload.large_taxon === true,
+    occurrenceTiles: payload.occurrence_tiles === true,
   };
 };
 

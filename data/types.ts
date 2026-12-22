@@ -118,6 +118,8 @@ export type SpeciesPageData = SpeciesSummary & {
   allObscured?: boolean;
   taxonRank?: string | null;
   largeTaxon?: boolean;
+  /** The backend can serve this taxon's observations per map tile. */
+  occurrenceTiles?: boolean;
 };
 
 export type SpeciesEnvironmentSummary = {
@@ -288,6 +290,7 @@ export type SpeciesApiDetail = SpeciesApiNormalized & {
   image_references?: string | null;
   taxonomyPath?: string | null;
   large_taxon?: boolean;
+  occurrence_tiles?: boolean;
   heatmap?: {
     available?: boolean;
     resolved_model_id?: string | null;
