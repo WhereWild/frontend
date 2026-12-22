@@ -47,7 +47,7 @@ const navigateToHref = (href: string, router: ReturnType<typeof useRouter>) => {
   if (isHashHref(href)) {
     scrollToElementId(href.slice(1));
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      window.history?.replaceState?.(null, '', href);
+      window.history?.replaceState?.(window.history.state, '', href);
     }
   } else if (isInternalHref(href)) {
     router.push(href as Href);

@@ -75,7 +75,9 @@ import {
 } from '@/hooks/upload/uploadWorkflowHelpers';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useResponsive } from '@/hooks/useResponsive';
+import { isAddressBarAt, readAddressBar } from '@/hooks/useAddressBar';
 import { useScrollToHash } from '@/hooks/useScrollToHash';
+import { useUrlQuerySync } from '@/hooks/useUrlQuerySync';
 import { getResponsiveContentContainerStyle } from '@/constants/responsiveStyles';
 import React from 'react';
 import {
@@ -358,6 +360,8 @@ export default function Species({
   // `#section?variable=x` instead of `?variable=x#section`), in which case
   // useLocalSearchParams never sees the query param at all — recover it
   // straight from the raw hash as a fallback.
+  // Only at mount: later the address bar can belong to a page on top of this one.
+  const [mountPathname] = React.useState(pathname);
   const getRouteParamWithHashFallback = React.useCallback(
     (key: string, fromSearchParams: string | undefined) => {
       if (typeof fromSearchParams === 'string') {
@@ -366,12 +370,12 @@ export default function Species({
       if (Platform.OS !== 'web' || typeof window === 'undefined') {
         return undefined;
       }
-      const match = window.location.hash.match(
-        new RegExp(`[?&]${key}=([^&]+)`),
-      );
-      return match ? decodeURIComponent(match[1]) : undefined;
+      if (!isAddressBarAt(mountPathname)) {
+        return undefined;
+      }
+      return readAddressBar().params.get(key) ?? undefined;
     },
-    [],
+    [mountPathname],
   );
   // Lets links target a specific environment variable directly, e.g.
   // /species/<id>/<slug>?variable=elevation.
@@ -726,88 +730,21 @@ export default function Species({
     return encodePolygonsParam(activePolygons);
   }, [drawnPolygons]);
 
-  // Mirrors the current variable/location/phenology/pin/region selections
-  // into the URL's query string as they change, so copying the address bar
-  // reproduces this exact view — one-directional (state -> URL only) and
-  // replaceState-based, unlike search.tsx's fuller push/pop history sync:
-  // reading these back out of the URL only ever needs to happen once, on
-  // initial mount (see the hydration effects above/below), so there's no
-  // need for back/forward-aware history entries here.
-  React.useEffect(() => {
-    if (Platform.OS !== 'web' || typeof window === 'undefined') {
-      return;
-    }
-    const params = new URLSearchParams(window.location.search);
-    const setOrDelete = (key: string, value: string | null | undefined) => {
-      if (value) {
-        params.set(key, value);
-      } else {
-        params.delete(key);
-      }
-    };
-    setOrDelete('variable', selectedVariableMeta?.id ?? null);
-    setOrDelete('location', finalLocationGid);
-    setOrDelete('phenology', selectedPhenology);
+  // Mirrors the current selections into the URL. They're only read back once,
+  // on mount (see the hydration effects above/below).
+  useUrlQuerySync({
+    variable: selectedVariableMeta?.id,
+    location: finalLocationGid,
+    phenology: selectedPhenology,
     // Covers both a real observation pin and a background map pin (the
     // synthetic "point:<lat>,<lon>" id) — see highlightObservationId's
-    // hydration below, which already knows how to read either kind back.
-    setOrDelete(
-      'highlightObservation',
-      pinnedObservation?.catalogNumber ?? null,
-    );
-    setOrDelete('region', encodedRegionPolygon);
-    const query = params.toString();
-    const nextUrl = `${pathname}${query ? `?${query}` : ''}${window.location.hash}`;
-    const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-    if (nextUrl !== currentUrl) {
-      window.history.replaceState(null, '', nextUrl);
-    }
-  }, [
-    pathname,
-    selectedVariableMeta?.id,
-    finalLocationGid,
-    selectedPhenology,
-    pinnedObservation?.catalogNumber,
-    encodedRegionPolygon,
-  ]);
-
-  // Same idea as the sync effect above, but debounced and split out on its
-  // own — a slice can be actively dragged (density range) or built up
-  // across several quick clicks (category pills), and activeChain changes
-  // on every one of those intermediate steps. Writing the URL on every tick
-  // would spam history.replaceState mid-gesture instead of once the
-  // selection actually settles.
-  const sliceUrlSyncTimeoutRef = React.useRef<ReturnType<
-    typeof setTimeout
-  > | null>(null);
-  React.useEffect(() => {
-    if (Platform.OS !== 'web' || typeof window === 'undefined') {
-      return;
-    }
-    if (sliceUrlSyncTimeoutRef.current) {
-      clearTimeout(sliceUrlSyncTimeoutRef.current);
-    }
-    const encodedChain = encodeChainParam(activeChain);
-    sliceUrlSyncTimeoutRef.current = setTimeout(() => {
-      const params = new URLSearchParams(window.location.search);
-      if (encodedChain) {
-        params.set('slice', encodedChain);
-      } else {
-        params.delete('slice');
-      }
-      const query = params.toString();
-      const nextUrl = `${pathname}${query ? `?${query}` : ''}${window.location.hash}`;
-      const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-      if (nextUrl !== currentUrl) {
-        window.history.replaceState(null, '', nextUrl);
-      }
-    }, 600);
-    return () => {
-      if (sliceUrlSyncTimeoutRef.current) {
-        clearTimeout(sliceUrlSyncTimeoutRef.current);
-      }
-    };
-  }, [pathname, activeChain]);
+    // hydration, which already knows how to read either kind back.
+    highlightObservation: pinnedObservation?.catalogNumber ?? null,
+    region: encodedRegionPolygon,
+  });
+  // A slice can be actively dragged or built up over several quick clicks, so
+  // it's written once the selection settles.
+  useUrlQuerySync({ slice: encodeChainParam(activeChain) }, 600);
 
   // While a new region is actively being drawn, show the unfiltered set on
   // the map instead of `occurrences` — otherwise, once one region already

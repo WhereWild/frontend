@@ -14,11 +14,12 @@ import { useDataSources } from '@/hooks/useDataSources';
 import { SourceAttribution } from '@/components/sections/SourceAttribution';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useResponsive } from '@/hooks/useResponsive';
+import { useUrlQuerySync } from '@/hooks/useUrlQuerySync';
 import Head from 'expo-router/head';
-import { useLocalSearchParams, usePathname } from 'expo-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useLocalSearchParams } from 'expo-router';
+import { useEffect, useMemo, useState } from 'react';
 import { useSettings } from '@/context/SettingsContext';
-import { Platform, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import type { EnvironmentVariableOption } from '@/components/sections/speciesEnvironment/model';
 import {
   formatValue,
@@ -195,7 +196,6 @@ export default function Maps() {
   const responsive = useResponsive();
 
   const dataSources = useDataSources();
-  const pathname = usePathname();
 
   const [variables, setVariables] =
     useState<EnvironmentVariableOption[]>(FALLBACK_VARIABLES);
@@ -267,60 +267,9 @@ export default function Maps() {
     };
   }, [units, selectedForecastH]);
 
-  // Mirrors the current variable into the URL's query string (state -> URL
-  // only), same one-directional replaceState approach as the species page.
-  useEffect(() => {
-    if (Platform.OS !== 'web' || typeof window === 'undefined') {
-      return;
-    }
-    const params = new URLSearchParams(window.location.search);
-    if (selectedVariable) {
-      params.set('variable', selectedVariable);
-    } else {
-      params.delete('variable');
-    }
-    const query = params.toString();
-    const nextUrl = `${pathname}${query ? `?${query}` : ''}${window.location.hash}`;
-    const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-    if (nextUrl !== currentUrl) {
-      window.history.replaceState(null, '', nextUrl);
-    }
-  }, [pathname, selectedVariable]);
-
-  // Same idea for the slice/chain, debounced — a slice can be actively
-  // dragged or built up across several quick clicks, so write the URL once
-  // the selection settles rather than on every intermediate tick.
-  const sliceUrlSyncTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(
-    null,
-  );
-  useEffect(() => {
-    if (Platform.OS !== 'web' || typeof window === 'undefined') {
-      return;
-    }
-    if (sliceUrlSyncTimeoutRef.current) {
-      clearTimeout(sliceUrlSyncTimeoutRef.current);
-    }
-    const encodedChain = encodeMapChainParam(chains.fullChain);
-    sliceUrlSyncTimeoutRef.current = setTimeout(() => {
-      const params = new URLSearchParams(window.location.search);
-      if (encodedChain) {
-        params.set('slice', encodedChain);
-      } else {
-        params.delete('slice');
-      }
-      const query = params.toString();
-      const nextUrl = `${pathname}${query ? `?${query}` : ''}${window.location.hash}`;
-      const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-      if (nextUrl !== currentUrl) {
-        window.history.replaceState(null, '', nextUrl);
-      }
-    }, 600);
-    return () => {
-      if (sliceUrlSyncTimeoutRef.current) {
-        clearTimeout(sliceUrlSyncTimeoutRef.current);
-      }
-    };
-  }, [pathname, chains.fullChain]);
+  // Mirrors the current selections into the URL, same as the species page.
+  useUrlQuerySync({ variable: selectedVariable });
+  useUrlQuerySync({ slice: encodeMapChainParam(chains.fullChain) }, 600);
 
   // Selected-range text shown above the map pane (same spot the species
   // page's density charts show "Selected range: …" via VariableSelectorHeader).
