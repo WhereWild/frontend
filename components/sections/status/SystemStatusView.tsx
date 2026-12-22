@@ -4,6 +4,7 @@
 
 import { Colors, Size } from '@/constants/theme';
 import { useColorScheme } from '@/hooks/useColorScheme';
+import { useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { ThemedText } from '@/components/text/ThemedText';
 
@@ -71,8 +72,40 @@ const formatElapsed = (seconds: number): string => {
   return rem > 0 ? `${h}h ${rem}m` : `${h}h`;
 };
 
-const formatTimeAgo = (iso: string): string => {
-  const diff = (Date.now() - new Date(iso).getTime()) / 1000;
+// Keeps the seconds once past an hour, so a running timer visibly moves.
+const formatRunning = (seconds: number): string => {
+  const s = seconds % 60;
+  return seconds >= 3600 && s > 0
+    ? `${formatElapsed(seconds)} ${s}s`
+    : formatElapsed(seconds);
+};
+
+const useNow = (): number => {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  return now;
+};
+
+// Counts up every second from the last polled value. Small differences
+// between polls (rounding, latency) are ignored so it never steps backwards.
+const useLiveElapsed = (
+  polled: number | null | undefined,
+  now: number,
+): number | null => {
+  const [start, setStart] = useState(() => Date.now() - (polled ?? 0) * 1000);
+  useEffect(() => {
+    if (polled == null) return;
+    const next = Date.now() - polled * 1000;
+    setStart((prev) => (Math.abs(next - prev) > 2000 ? next : prev));
+  }, [polled]);
+  return polled == null ? null : Math.max(0, Math.round((now - start) / 1000));
+};
+
+const formatTimeAgo = (iso: string, now: number): string => {
+  const diff = Math.max(0, (now - new Date(iso).getTime()) / 1000);
   if (diff < 60) return `${Math.round(diff)}s ago`;
   if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
   if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
@@ -250,6 +283,8 @@ function PipelineCard({ data }: { data: PipelineStatusData | null }) {
   const colorScheme = useColorScheme();
   const mode = colorScheme === 'dark' ? 'dark' : 'light';
   const palette = Colors[mode];
+  const now = useNow();
+  const elapsed = useLiveElapsed(data?.stage_elapsed_s, now);
 
   if (!data) {
     return (
@@ -280,9 +315,7 @@ function PipelineCard({ data }: { data: PipelineStatusData | null }) {
           style={{ color: palette.text.default.secondary }}
         >
           Stage: {data.stage}
-          {data.stage_elapsed_s != null
-            ? `  ·  ${formatElapsed(data.stage_elapsed_s)}`
-            : ''}
+          {elapsed != null ? `  ·  ${formatRunning(elapsed)}` : ''}
         </ThemedText>
       ) : null}
       {data.last_finished_at ? (
@@ -290,7 +323,7 @@ function PipelineCard({ data }: { data: PipelineStatusData | null }) {
           variant='bodyTiny'
           style={{ color: palette.text.default.tertiary }}
         >
-          {`Last run ${formatTimeAgo(data.last_finished_at)}${data.last_duration_s != null ? `, took ${formatElapsed(data.last_duration_s)}` : ''}`}
+          {`Last run ${formatTimeAgo(data.last_finished_at, now)}${data.last_duration_s != null ? `, took ${formatElapsed(data.last_duration_s)}` : ''}`}
         </ThemedText>
       ) : null}
     </StatusCard>
@@ -301,6 +334,8 @@ function TemporalCard({ data }: { data: TemporalStatusData | null }) {
   const colorScheme = useColorScheme();
   const mode = colorScheme === 'dark' ? 'dark' : 'light';
   const palette = Colors[mode];
+  const now = useNow();
+  const elapsed = useLiveElapsed(data?.elapsed_s, now);
 
   if (!data) {
     return (
@@ -317,12 +352,12 @@ function TemporalCard({ data }: { data: TemporalStatusData | null }) {
   return (
     <StatusCard title='Temporal'>
       <StatusIndicator kind={kind} label={statusLabel} />
-      {kind === 'running' && data.elapsed_s != null ? (
+      {kind === 'running' && elapsed != null ? (
         <ThemedText
           variant='bodySmall'
           style={{ color: palette.text.default.secondary }}
         >
-          Running for {formatElapsed(data.elapsed_s)}
+          Running for {formatRunning(elapsed)}
         </ThemedText>
       ) : null}
       {data.last_finished_at ? (
@@ -330,7 +365,7 @@ function TemporalCard({ data }: { data: TemporalStatusData | null }) {
           variant='bodyTiny'
           style={{ color: palette.text.default.tertiary }}
         >
-          {`Last run ${formatTimeAgo(data.last_finished_at)}${data.last_duration_s != null ? `, took ${formatElapsed(data.last_duration_s)}` : ''}`}
+          {`Last run ${formatTimeAgo(data.last_finished_at, now)}${data.last_duration_s != null ? `, took ${formatElapsed(data.last_duration_s)}` : ''}`}
         </ThemedText>
       ) : null}
     </StatusCard>
@@ -341,6 +376,8 @@ function BasemapCard({ data }: { data: BasemapStatusData | null }) {
   const colorScheme = useColorScheme();
   const mode = colorScheme === 'dark' ? 'dark' : 'light';
   const palette = Colors[mode];
+  const now = useNow();
+  const elapsed = useLiveElapsed(data?.elapsed_s, now);
 
   if (!data) {
     return (
@@ -363,9 +400,7 @@ function BasemapCard({ data }: { data: BasemapStatusData | null }) {
           style={{ color: palette.text.default.secondary }}
         >
           Stage: {data.stage}
-          {data.elapsed_s != null
-            ? `  ·  ${formatElapsed(data.elapsed_s)}`
-            : ''}
+          {elapsed != null ? `  ·  ${formatRunning(elapsed)}` : ''}
         </ThemedText>
       ) : null}
       {data.last_finished_at ? (
@@ -373,7 +408,7 @@ function BasemapCard({ data }: { data: BasemapStatusData | null }) {
           variant='bodyTiny'
           style={{ color: palette.text.default.tertiary }}
         >
-          {`Last built ${formatTimeAgo(data.last_finished_at)}${data.last_duration_s != null ? `, took ${formatElapsed(data.last_duration_s)}` : ''}`}
+          {`Last built ${formatTimeAgo(data.last_finished_at, now)}${data.last_duration_s != null ? `, took ${formatElapsed(data.last_duration_s)}` : ''}`}
         </ThemedText>
       ) : null}
     </StatusCard>
