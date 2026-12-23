@@ -118,6 +118,8 @@ export type SpeciesPageData = SpeciesSummary & {
   allObscured?: boolean;
   taxonRank?: string | null;
   largeTaxon?: boolean;
+  /** The backend can serve this taxon's observations per map tile. */
+  occurrenceTiles?: boolean;
 };
 
 export type SpeciesEnvironmentSummary = {
@@ -288,6 +290,7 @@ export type SpeciesApiDetail = SpeciesApiNormalized & {
   image_references?: string | null;
   taxonomyPath?: string | null;
   large_taxon?: boolean;
+  occurrence_tiles?: boolean;
   heatmap?: {
     available?: boolean;
     resolved_model_id?: string | null;
@@ -430,6 +433,8 @@ export type EnvironmentVariableDefinition = {
   groupLabel?: string | null;
   agg?: string | null;
   version?: number | null;
+  /** Hours ahead that there are forecast maps of this variable for. */
+  forecastHours?: number[];
   /** Which ternary/compositional group (if any) this variable's raw value is
    * a member of, e.g. "soil_texture" for sand/silt/clay — see
    * config/gis/catalog.json's composition_group. */

@@ -225,7 +225,7 @@ describe('Markdown', () => {
       });
       Object.defineProperty(window, 'history', {
         configurable: true,
-        value: { replaceState: stub.replaceState },
+        value: { replaceState: stub.replaceState, state: { id: 'entry' } },
       });
 
       try {
@@ -255,7 +255,11 @@ describe('Markdown', () => {
 
           expect(getElementById).toHaveBeenCalledWith('the-api');
           expect(scrollIntoView).toHaveBeenCalled();
-          expect(replaceState).toHaveBeenCalledWith(null, '', '#the-api');
+          expect(replaceState).toHaveBeenCalledWith(
+            { id: 'entry' },
+            '',
+            '#the-api',
+          );
           expect(mockPush).not.toHaveBeenCalled();
         });
       });

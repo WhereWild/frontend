@@ -11,8 +11,8 @@ SPDX-License-Identifier: AGPL-3.0-or-later
   pointStylesUpdate, localLocationUpdate, locationPicked, open_external_url) so
   SpeciesOccurrenceMap.tsx's message handling works unmodified against either
   renderer. Full parity with SpeciesOccurrenceMap.html: basemap, heatmap
-  overlay, click point-query, occurrence markers (colored/shaped, native
-  MapLibre GeoJSON clustering), highlighting, and live colormap recoloring.
+  overlay, click point-query, occurrence markers (colored/shaped),
+  highlighting, and live colormap recoloring.
 -->
 
 <!DOCTYPE html>
@@ -165,7 +165,6 @@ SPDX-License-Identifier: AGPL-3.0-or-later
     const INITIAL_LON = __INITIAL_LON__;
     const INITIAL_ZOOM = __INITIAL_ZOOM__;
     const SHOW_MARKERS = __SHOW_MARKERS__;
-    const MAX_VISIBLE_UNCLUSTERED_OBSERVATIONS = __MAX_VISIBLE_UNCLUSTERED_OBSERVATIONS__;
     const ALLOW_PIN_OBSERVATIONS = __ALLOW_PIN_OBSERVATIONS__;
     const LINK_OBSERVATIONS = __LINK_OBSERVATIONS__;
     const LOCATION_PICKER_MODE = __LOCATION_PICKER_MODE__;
@@ -293,19 +292,44 @@ SPDX-License-Identifier: AGPL-3.0-or-later
     // location/phenology filter refetch) and repositions the camera, unlike
     // refreshOccurrenceMarkerColors which only recolors the existing set.
     var replaceOccurrencePointsImpl = null;
+    // An update can arrive before MapLibre's 'load' has created the layers;
+    // keep the latest one instead of dropping it.
+    var pendingOccurrencePoints = null;
     function replaceOccurrencePoints(newPoints, preserveViewport) {
       if (replaceOccurrencePointsImpl) {
         replaceOccurrencePointsImpl(newPoints, preserveViewport);
+      } else {
+        pendingOccurrencePoints = newPoints;
       }
     }
-    // Same deal: the real updateClusterMode is defined inside the
-    // SHOW_MARKERS/map.on('load') closure below (it needs useClustering,
-    // setMarkerMode, etc.), but applyHighlightsNow (defined above that
-    // closure) needs to be able to trigger it whenever a slice changes what
-    // the clustered source contains.
-    var updateClusterModeImpl = null;
-    function updateClusterMode() {
-      if (updateClusterModeImpl) updateClusterModeImpl();
+
+    // Always hands MapLibre the complete set. Its updateData() redraws only the
+    // tiles it thinks changed, and any it skips keep showing old dots.
+    // Batched, since a pan can deliver several patches in quick succession.
+    var occurrenceRedrawTimer = null;
+    function scheduleOccurrenceRedraw() {
+      if (occurrenceRedrawTimer) return;
+      occurrenceRedrawTimer = setTimeout(function() {
+        occurrenceRedrawTimer = null;
+        map.getSource('occurrences').setData({
+          type: 'FeatureCollection',
+          features: OCCURRENCE_POINTS.map(function(pt) {
+            // Most dots stay on the map across a pan; don't rebuild those.
+            return pt.feature || (pt.feature = buildOccurrenceFeature(pt));
+          }),
+        });
+      }, 100);
+    }
+
+    function patchOccurrencePoints(added, removed) {
+      var removedKeys = new Set(removed);
+      var keep = function(pt) { return !removedKeys.has(pt.popupCatalogValue); };
+      if (!replaceOccurrencePointsImpl) {
+        pendingOccurrencePoints = (pendingOccurrencePoints || points || []).filter(keep).concat(added);
+        return;
+      }
+      OCCURRENCE_POINTS = OCCURRENCE_POINTS.filter(keep).concat(added);
+      scheduleOccurrenceRedraw();
     }
 
     function isVariableColorMode() {
@@ -515,7 +539,9 @@ SPDX-License-Identifier: AGPL-3.0-or-later
     function buildOccurrenceFeatureCollection(pointList) {
       return {
         type: 'FeatureCollection',
-        features: pointList.map(buildOccurrenceFeature),
+        features: pointList.map(function(pt) {
+          return (pt.feature = buildOccurrenceFeature(pt));
+        }),
       };
     }
 
@@ -523,42 +549,12 @@ SPDX-License-Identifier: AGPL-3.0-or-later
       var source = map.getSource('occurrences');
       if (!source || !OCCURRENCE_POINTS.length) return;
       source.setData(buildOccurrenceFeatureCollection(OCCURRENCE_POINTS));
-      var clusteredSource = map.getSource('occurrences-clustered');
-      if (clusteredSource) clusteredSource.setData(buildOccurrenceFeatureCollection(clusteredSourcePoints(OCCURRENCE_POINTS)));
     }
 
-    // Occurrence markers can render in one of two MODES, mirroring Leaflet's
-    // useVisibilityManagedClustering/showingVisibleIndividualMarkers dance:
-    // 'individual' (every point drawn as its own marker, no clustering) or
-    // 'clustered' (MapLibre GeoJSON clustering, small aggregates fanned into
-    // cluster bubbles). Which mode is active is re-evaluated on every
-    // moveend based on how many points currently fall inside the viewport —
-    // NOT the total dataset size — so a 40k-observation species still ends
-    // up fully unclustered once you've zoomed in far enough that only a
-    // few dozen of those points are actually on screen, matching Leaflet's
-    // "does what's currently visible fit under the threshold" logic
-    // exactly rather than a one-time all-or-nothing choice.
-    //
-    // Each mode has its own plain/shaped layer pair, fed by parallel
-    // sources ('occurrences' = cluster:false, always the full dataset;
-    // 'occurrences-clustered' = cluster:true, only created when the total
-    // point count exceeds the threshold at all — see useClustering below).
-    // These arrays start empty and get populated once the actual layers
-    // are known to exist (inside the SHOW_MARKERS block), since which
-    // layers exist depends on useClustering.
+    // Plain and shaped markers are separate layers over one source. Empty until
+    // the layers exist (see the SHOW_MARKERS block).
     var OCCURRENCE_LAYERS = [];
     var OCCURRENCE_LAYER_IDS = [];
-    var CLUSTER_LAYER_ID = 'occurrences-clusters-layer';
-    var CLUSTER_COUNT_LAYER_ID = 'occurrences-cluster-count-layer';
-    // Anything that needs to touch "all occurrence marker layers" — hover
-    // handlers, hit-testing — has to account for every mode's layers,
-    // including cluster bubbles. Cluster bubbles sit outside
-    // OCCURRENCE_LAYERS/applyHighlightsNow's style-filter loop below (their
-    // aggregate features have no `catalog` property to filter on) but are
-    // still kept in sync with the active slice — see applyHighlightsNow's
-    // clustered-source setData, which re-clusters over just the
-    // highlighted subset instead of trying to filter cluster output.
-    var ALL_MARKER_LAYER_IDS = [];
 
     function occurrenceLayersExist() {
       return OCCURRENCE_LAYER_IDS.length > 0 && !!map.getLayer(OCCURRENCE_LAYER_IDS[0]);
@@ -574,27 +570,6 @@ SPDX-License-Identifier: AGPL-3.0-or-later
     // ready instead of silently dropping it.
     var pendingHighlightCatalogs = null;
 
-    // Latest applied highlight/slice, as a lookup set (or null when no
-    // slice is active) — kept around so any other code path that
-    // regenerates the clustered source's data (color refresh, occurrence
-    // replacement) can re-derive the same filtered subset instead of
-    // clobbering it back to the full dataset.
-    var currentHighlightCatalogSet = null;
-
-    function clusteredSourcePoints(pointList) {
-      if (!currentHighlightCatalogSet) return pointList;
-      return pointList.filter(function(pt) {
-        return currentHighlightCatalogSet[String(pt.popupCatalogValue || '')];
-      });
-    }
-
-    // Cache of the last catalog list actually pushed into the clustered
-    // source, so retries/redundant calls (e.g. applyPendingHighlights
-    // polling while layers aren't ready yet) skip the relatively costly
-    // supercluster re-index (setData on a 'cluster: true' source) when
-    // nothing has actually changed.
-    var lastClusteredHighlightKey = '';
-
     function applyHighlightsNow(catalogs) {
       var normalizedCatalogs = Array.isArray(catalogs) && catalogs.length > 0 ? catalogs.map(String) : null;
       var highlightFilter = normalizedCatalogs
@@ -603,27 +578,6 @@ SPDX-License-Identifier: AGPL-3.0-or-later
       OCCURRENCE_LAYERS.forEach(function(layer) {
         map.setFilter(layer.id, highlightFilter ? ['all', layer.baseFilter, highlightFilter] : layer.baseFilter);
       });
-
-      // Style filters only pick which already-clustered features to draw —
-      // they run after supercluster has grouped points into bubbles, so
-      // they can't change which points end up aggregated together. Isolating
-      // a slice inside a bubble instead requires re-clustering over just the
-      // highlighted subset, i.e. pushing filtered data into the clustered
-      // source rather than filtering its output.
-      var clusteredSource = map.getSource('occurrences-clustered');
-      if (clusteredSource) {
-        var key = normalizedCatalogs ? normalizedCatalogs.slice().sort().join(',') : '';
-        if (key !== lastClusteredHighlightKey) {
-          lastClusteredHighlightKey = key;
-          currentHighlightCatalogSet = null;
-          if (normalizedCatalogs) {
-            currentHighlightCatalogSet = {};
-            normalizedCatalogs.forEach(function(c) { currentHighlightCatalogSet[c] = true; });
-          }
-          clusteredSource.setData(buildOccurrenceFeatureCollection(clusteredSourcePoints(OCCURRENCE_POINTS)));
-          updateClusterMode();
-        }
-      }
     }
 
     function applyHighlights(catalogs) {
@@ -1066,8 +1020,7 @@ const PORTS_GEOJSON = {"type":"FeatureCollection","features":[{"type":"Feature",
         // view is correct even if the 'load' event is delayed or never fires
         // (e.g. a heatmap tile source that hangs).
         projection: { type: GLOBE_PROJECTION_ENABLED_INITIAL ? 'globe' : 'mercator' },
-        // Only used for cluster-count labels (text-field on the cluster
-        // symbol layer below) — MapLibre demo glyphs, no API key needed.
+        // For the offline variant's place labels; MapLibre demo glyphs, no API key needed.
         glyphs: 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf',
         sources: Object.assign(
           {
@@ -2073,142 +2026,55 @@ const PORTS_GEOJSON = {"type":"FeatureCollection","features":[{"type":"Feature",
         }
       }
 
-      if (SHOW_MARKERS && Array.isArray(points) && points.length) {
-        var validPoints = points.filter(function(pt) {
+      // Not gated on there being any points yet: they can arrive later through
+      // pointsUpdate, which needs these layers to exist.
+      if (SHOW_MARKERS) {
+        var validPoints = (pendingOccurrencePoints || points || []).filter(function(pt) {
           return typeof pt.latitude === 'number' && typeof pt.longitude === 'number';
         });
+        pendingOccurrencePoints = null;
 
         OCCURRENCE_POINTS = validPoints;
 
         try {
 
-        // Plain/shaped marker layer pair, parameterized by source id so the
-        // exact same paint/layout gets reused for both the always-present
-        // "individual mode" source and (when clustering is active) the
-        // clustered source's own unclustered leaf points — a cluster of
-        // points too sparse to merge at the current zoom still needs to
-        // render as normal markers, same as a lone marker inside a Leaflet
-        // clusterGroup does.
-        function addOccurrencePointLayers(sourceId, idSuffix, extraFilter) {
-          var plainFilter = ['!', ['get', 'hasShape']];
-          var shapeFilter = ['get', 'hasShape'];
-          map.addLayer({
-            id: 'occurrences' + idSuffix + '-layer',
-            type: 'circle',
-            source: sourceId,
-            filter: extraFilter ? ['all', extraFilter, plainFilter] : plainFilter,
-            paint: {
-              'circle-radius': 5,
-              'circle-color': ['get', 'markerColor'],
-              'circle-stroke-color': ['get', 'markerStroke'],
-              'circle-stroke-width': ['case', ['boolean', ['get', 'isNodata'], false], 1, MARKER_OUTLINE ? 2 : 1],
-              'circle-opacity': ['case', ['boolean', ['get', 'isNodata'], false], 0.5, 0.9],
-            },
-          });
-          map.addLayer({
-            id: 'occurrences' + idSuffix + '-shapes-layer',
-            type: 'symbol',
-            source: sourceId,
-            filter: extraFilter ? ['all', extraFilter, shapeFilter] : shapeFilter,
-            layout: {
-              'icon-image': ['get', 'iconKey'],
-              'icon-size': 1,
-              'icon-allow-overlap': true,
-              'icon-ignore-placement': true,
-            },
-            paint: {
-              'icon-opacity': ['case', ['boolean', ['get', 'isNodata'], false], 0.5, 0.9],
-            },
-          });
-        }
-
-        // Mirrors Leaflet's useVisibilityManagedClustering: below the
-        // threshold, points render individually with no clustering at all,
-        // full stop — no second source, no dynamic mode-switching needed.
-        // Above it, both modes exist and MODE is re-evaluated on every
-        // moveend (see updateClusterMode) based on how many points are
-        // currently inside the viewport, not the total dataset size —
-        // matching Leaflet's shouldShowVisibleIndividuals check exactly.
-        // clusterRadius matches leaflet.markercluster's default
-        // maxClusterRadius (80px); clusterMaxZoom is left high (Leaflet
-        // doesn't set disableClusteringAtZoom either) so clustering keeps
-        // applying all the way in — clusters only stop forming once points
-        // are naturally farther apart than the radius at that zoom.
-        // Clustering removed: lazy popup content loading on the Leaflet
-        // renderer (see SpeciesOccurrenceMap.html) already keeps a full
-        // set of plain, individually-clickable markers cheap even for a
-        // taxon with thousands of points, and this renderer's own point
-        // circle-layer approach was never the expensive part to begin
-        // with — clustering existed to work around a cost that's gone now.
-        // Hardcoded false rather than deleting the cluster source/layers
-        // below: those are already inert whenever useClustering is false
-        // today, so keeping this a single decision point is the
-        // lowest-risk way to make that the ALWAYS case.
-        var useClustering = false;
-
         map.addSource('occurrences', {
           type: 'geojson',
           data: buildOccurrenceFeatureCollection(validPoints),
-          cluster: false,
         });
-        addOccurrencePointLayers('occurrences', '', null);
-
-        if (useClustering) {
-          map.addSource('occurrences-clustered', {
-            type: 'geojson',
-            data: buildOccurrenceFeatureCollection(validPoints),
-            cluster: true,
-            clusterMaxZoom: 24,
-            clusterRadius: 80,
-          });
-          addOccurrencePointLayers('occurrences-clustered', '-clustered', ['!', ['has', 'point_count']]);
-          map.addLayer({
-            id: CLUSTER_LAYER_ID,
-            type: 'circle',
-            source: 'occurrences-clustered',
-            filter: ['has', 'point_count'],
-            paint: {
-              'circle-radius': ['step', ['get', 'point_count'], 14, 10, 18, 100, 24],
-              // Themed via palette.markerFill (the app's brand/green token,
-              // same one plain markers use) rather than a hardcoded color —
-              // larger clusters get progressively more opaque instead of a
-              // different hue, so the whole cluster UI stays one color.
-              'circle-color': palette.markerFill,
-              'circle-opacity': ['step', ['get', 'point_count'], 0.75, 10, 0.85, 100, 0.95],
-              'circle-stroke-color': '#fff',
-              'circle-stroke-width': 2,
-            },
-          });
-          map.addLayer({
-            id: CLUSTER_COUNT_LAYER_ID,
-            type: 'symbol',
-            source: 'occurrences-clustered',
-            filter: ['has', 'point_count'],
-            layout: {
-              'text-field': ['get', 'point_count_abbreviated'],
-              'text-font': ['Open Sans Bold', 'Arial Unicode MS Bold'],
-              'text-size': 12,
-              'text-allow-overlap': true,
-              'text-ignore-placement': true,
-            },
-            paint: {
-              'text-color': '#fff',
-            },
-          });
-        }
-
         OCCURRENCE_LAYERS = [
           { id: 'occurrences-layer', baseFilter: ['!', ['get', 'hasShape']] },
           { id: 'occurrences-shapes-layer', baseFilter: ['get', 'hasShape'] },
         ];
-        if (useClustering) {
-          OCCURRENCE_LAYERS.push(
-            { id: 'occurrences-clustered-layer', baseFilter: ['all', ['!', ['has', 'point_count']], ['!', ['get', 'hasShape']]] },
-            { id: 'occurrences-clustered-shapes-layer', baseFilter: ['all', ['!', ['has', 'point_count']], ['get', 'hasShape']] }
-          );
-        }
         OCCURRENCE_LAYER_IDS = OCCURRENCE_LAYERS.map(function(l) { return l.id; });
-        ALL_MARKER_LAYER_IDS = OCCURRENCE_LAYER_IDS.concat(useClustering ? [CLUSTER_LAYER_ID, CLUSTER_COUNT_LAYER_ID] : []);
+        map.addLayer({
+          id: 'occurrences-layer',
+          type: 'circle',
+          source: 'occurrences',
+          filter: OCCURRENCE_LAYERS[0].baseFilter,
+          paint: {
+            'circle-radius': 5,
+            'circle-color': ['get', 'markerColor'],
+            'circle-stroke-color': ['get', 'markerStroke'],
+            'circle-stroke-width': ['case', ['boolean', ['get', 'isNodata'], false], 1, MARKER_OUTLINE ? 2 : 1],
+            'circle-opacity': ['case', ['boolean', ['get', 'isNodata'], false], 0.5, 0.9],
+          },
+        });
+        map.addLayer({
+          id: 'occurrences-shapes-layer',
+          type: 'symbol',
+          source: 'occurrences',
+          filter: OCCURRENCE_LAYERS[1].baseFilter,
+          layout: {
+            'icon-image': ['get', 'iconKey'],
+            'icon-size': 1,
+            'icon-allow-overlap': true,
+            'icon-ignore-placement': true,
+          },
+          paint: {
+            'icon-opacity': ['case', ['boolean', ['get', 'isNodata'], false], 0.5, 0.9],
+          },
+        });
 
         // Highlight ring for a point selected via SELECTED_POINT_MESSAGE_TYPE
         // (e.g. clicking an observation in the below-map gallery) — mirrors
@@ -2302,48 +2168,6 @@ const PORTS_GEOJSON = {"type":"FeatureCollection","features":[{"type":"Feature",
           updateEraserControlVisibility();
         }
 
-        var INDIVIDUAL_MODE_LAYER_IDS = ['occurrences-layer', 'occurrences-shapes-layer'];
-        var CLUSTERED_MODE_LAYER_IDS = ['occurrences-clustered-layer', 'occurrences-clustered-shapes-layer', CLUSTER_LAYER_ID, CLUSTER_COUNT_LAYER_ID];
-
-        function setMarkerMode(mode) {
-          var showIndividual = mode === 'individual';
-          INDIVIDUAL_MODE_LAYER_IDS.forEach(function(id) {
-            map.setLayoutProperty(id, 'visibility', showIndividual ? 'visible' : 'none');
-          });
-          CLUSTERED_MODE_LAYER_IDS.forEach(function(id) {
-            map.setLayoutProperty(id, 'visibility', showIndividual ? 'none' : 'visible');
-          });
-        }
-
-        // bounds.contains is a reasonable approximation for the deep-zoom
-        // views this actually matters for; it isn't antimeridian-exact at
-        // extreme zoomed-out globe angles, but at that scale the visible
-        // count is always far above the threshold anyway (clustered mode),
-        // so any imprecision there is inconsequential.
-        function updateClusterMode() {
-          if (!useClustering) return;
-          // Read from OCCURRENCE_POINTS (filtered by the active slice, if
-          // any) rather than the closed-over validPoints from initial load —
-          // validPoints is never reassigned, so using it here would keep
-          // deciding individual-vs-clustered mode off stale/original data
-          // after any later replaceOccurrencePoints or highlight change.
-          var currentPoints = clusteredSourcePoints(OCCURRENCE_POINTS);
-          var bounds = map.getBounds();
-          var visibleCount = 0;
-          for (var i = 0; i < currentPoints.length; i++) {
-            if (bounds.contains([currentPoints[i].longitude, currentPoints[i].latitude])) visibleCount++;
-          }
-          var wantIndividual = visibleCount > 0 && visibleCount <= MAX_VISIBLE_UNCLUSTERED_OBSERVATIONS;
-          setMarkerMode(wantIndividual ? 'individual' : 'clustered');
-        }
-        // Wire up the outer forward-declared wrapper (see
-        // updateClusterModeImpl above) so applyHighlightsNow can reach this
-        // closure's real implementation once it exists.
-        updateClusterModeImpl = updateClusterMode;
-        if (useClustering) {
-          map.on('moveend', updateClusterMode);
-        }
-
         // Unlike Leaflet (which always fits the view to the observation
         // points when there are any), the globe otherwise just opens at the
         // fixed default center/zoom — meaning real occurrence data could be
@@ -2408,8 +2232,6 @@ const PORTS_GEOJSON = {"type":"FeatureCollection","features":[{"type":"Feature",
             // (even when empty) — a filter matching zero results must
             // still clear whatever's currently shown, not leave it stale.
             source.setData(buildOccurrenceFeatureCollection(validNewPoints));
-            var clusteredSource = map.getSource('occurrences-clustered');
-            if (clusteredSource) clusteredSource.setData(buildOccurrenceFeatureCollection(clusteredSourcePoints(validNewPoints)));
           }
           // Without this check, ANY occurrences change (e.g. switching a
           // location/phenology filter) unconditionally re-centered and
@@ -2418,8 +2240,9 @@ const PORTS_GEOJSON = {"type":"FeatureCollection","features":[{"type":"Feature",
           // new data arrived, for any taxon, not just a large one.
           if (!preserveViewport) {
             positionMapForOccurrencePoints(validNewPoints);
+            // The open popup's text was built from the previous data.
+            applySelectedPoint(lastAppliedSelectedPoint);
           }
-          updateClusterMode();
         };
 
         function handleOccurrenceMarkerClick(e) {
@@ -2479,28 +2302,11 @@ const PORTS_GEOJSON = {"type":"FeatureCollection","features":[{"type":"Feature",
           map.on('click', layerId, handleOccurrenceMarkerClick);
         });
 
-        function handleClusterClick(e) {
-          var feature = e.features && e.features[0];
-          if (!feature) return;
-          e.preventDefault();
-          var clusterId = feature.properties.cluster_id;
-          map.getSource('occurrences-clustered').getClusterExpansionZoom(clusterId, function(err, zoom) {
-            if (err) return;
-            map.easeTo({ center: feature.geometry.coordinates, zoom: zoom });
-          });
-        }
-        map.on('click', CLUSTER_LAYER_ID, handleClusterClick);
-        map.on('click', CLUSTER_COUNT_LAYER_ID, handleClusterClick);
-
-        ALL_MARKER_LAYER_IDS.forEach(function(layerId) {
+        OCCURRENCE_LAYER_IDS.forEach(function(layerId) {
           map.on('mouseenter', layerId, function() { map.getCanvas().style.cursor = 'pointer'; });
           map.on('mouseleave', layerId, function() { map.getCanvas().style.cursor = ''; });
         });
         applyPendingHighlights();
-        // Set the initial individual-vs-clustered mode now that the camera
-        // is in its final position (see updateClusterMode/jumpTo above) —
-        // subsequent re-evaluation happens on 'moveend'.
-        updateClusterMode();
 
         } catch (markerError) {
           console.error('Error while adding occurrence markers:', markerError);
@@ -2592,7 +2398,7 @@ const PORTS_GEOJSON = {"type":"FeatureCollection","features":[{"type":"Feature",
       // event.defaultPrevented alone isn't reliable here — query directly
       // instead of trusting it propagated from the layer-specific handler.
       if (occurrenceLayersExist()) {
-        var hits = map.queryRenderedFeatures(event.point, { layers: ALL_MARKER_LAYER_IDS });
+        var hits = map.queryRenderedFeatures(event.point, { layers: OCCURRENCE_LAYER_IDS });
         if (hits && hits.length) return;
       }
       var latitude = event.lngLat.lat;
@@ -2665,9 +2471,14 @@ const PORTS_GEOJSON = {"type":"FeatureCollection","features":[{"type":"Feature",
       postToParent({ type: OPEN_EXTERNAL_URL_MESSAGE_TYPE, url: url });
     });
 
-    function postBounds() {
+    function postMapBounds(moving) {
       var b = map.getBounds();
-      postToParent({ type: 'mapBounds', north: b.getNorth(), south: b.getSouth(), east: b.getEast(), west: b.getWest() });
+      postToParent({ type: 'mapBounds', north: b.getNorth(), south: b.getSouth(), east: b.getEast(), west: b.getWest(), zoom: map.getZoom(), moving: moving });
+    }
+
+    function postBounds() {
+      postMapBounds(false);
+      var b = map.getBounds();
       var z = Math.round(map.getZoom());
       var n = Math.pow(2, z);
       function tile(lat, lon) {
@@ -2681,6 +2492,13 @@ const PORTS_GEOJSON = {"type":"FeatureCollection","features":[{"type":"Feature",
       postToParent({ type: 'tilesChanged', z: z, x0: nw.x, y0: nw.y, x1: se.x, y1: se.y });
     }
     map.on('moveend', postBounds);
+    // Reported while moving too, so dots load ahead of the gesture's end.
+    var lastMoveReport = 0;
+    map.on('move', function() {
+      if (Date.now() - lastMoveReport < 100) return;
+      lastMoveReport = Date.now();
+      postMapBounds(true);
+    });
     map.on('moveend', scheduleRefreshVisibleTileClasses);
     map.on('zoomend', scheduleRefreshVisibleTileClasses);
     map.on('idle', scheduleRefreshVisibleTileClasses);
@@ -2743,6 +2561,16 @@ const PORTS_GEOJSON = {"type":"FeatureCollection","features":[{"type":"Feature",
       pendingPointStyleUpdates = null;
     }
 
+    function applyMarkerScale(data) {
+      if (data.dotMin !== undefined) DOT_MIN = data.dotMin;
+      if (data.dotMax !== undefined) DOT_MAX = data.dotMax;
+      if (data.isCircular !== undefined) IS_CIRCULAR = data.isCircular;
+      if (data.classColors !== undefined) CLASS_COLORS = data.classColors;
+      if (data.classLabels !== undefined) CLASS_LABELS = data.classLabels;
+      if (Array.isArray(data.gradientStops) && data.gradientStops.length > 0) GRADIENT_STOPS = data.gradientStops;
+      if (Array.isArray(data.aspectStops) && data.aspectStops.length > 0) ASPECT_STOPS = data.aspectStops;
+    }
+
     function handleParentMessage(payload) {
       var data = payload;
       if (typeof payload === 'string') {
@@ -2795,17 +2623,16 @@ const PORTS_GEOJSON = {"type":"FeatureCollection","features":[{"type":"Feature",
         // reads from; setData() on refreshOccurrenceMarkerColors() below
         // picks up the mutated fields automatically (hasShape/iconKey
         // included).
-        if (data.dotMin !== undefined) DOT_MIN = data.dotMin;
-        if (data.dotMax !== undefined) DOT_MAX = data.dotMax;
-        if (data.isCircular !== undefined) IS_CIRCULAR = data.isCircular;
-        if (data.classColors !== undefined) CLASS_COLORS = data.classColors;
-        if (data.classLabels !== undefined) CLASS_LABELS = data.classLabels;
-        if (Array.isArray(data.gradientStops) && data.gradientStops.length > 0) GRADIENT_STOPS = data.gradientStops;
-        if (Array.isArray(data.aspectStops) && data.aspectStops.length > 0) ASPECT_STOPS = data.aspectStops;
+        applyMarkerScale(data);
         if (Array.isArray(data.points)) {
           pendingPointStyleUpdates = data.points;
           applyPendingPointStyleUpdates();
         }
+        return;
+      }
+
+      if (data.type === 'pointsPatch') {
+        patchOccurrencePoints(data.points, data.removed);
         return;
       }
 
@@ -2816,6 +2643,7 @@ const PORTS_GEOJSON = {"type":"FeatureCollection","features":[{"type":"Feature",
         // See replaceOccurrencePointsImpl. Unlike pointStylesUpdate, an
         // empty array is meaningful here (filter matched nothing) and must
         // still clear whatever's currently shown.
+        applyMarkerScale(data);
         if (Array.isArray(data.points)) {
           replaceOccurrencePoints(data.points, !!data.preserveViewport);
         }

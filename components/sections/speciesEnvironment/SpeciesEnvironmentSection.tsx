@@ -54,6 +54,11 @@ export type SpeciesEnvironmentSectionProps = {
   taxonRank?: string | null;
   /** True when the taxon exceeds the observation threshold — disables slicing and filtering. */
   largeTaxon?: boolean;
+  /** The map applies slices itself, so they work for a taxon of any size and
+   * onHighlightChange isn't used. */
+  slicedByMap?: boolean;
+  /** With slicedByMap: how many observations match the slices, once known. */
+  slicedCount?: number | null;
   /** Initial environment variable ID to load. */
   variableId?: string;
   /** Optional environment variable catalog override. */
@@ -89,6 +94,8 @@ function SpeciesEnvironmentSectionComponent({
   taxonId,
   taxonRank,
   largeTaxon = false,
+  slicedByMap = false,
+  slicedCount = null,
   variableId = DEFAULT_VARIABLE,
   variables,
   onHighlightChange,
@@ -103,9 +110,11 @@ function SpeciesEnvironmentSectionComponent({
   initialChain,
   onChainChange,
 }: SpeciesEnvironmentSectionProps) {
-  const slicingEnabled =
+  // Whether slicing looks observations up one by one here, for highlighting.
+  const highlightsSlices =
     !largeTaxon &&
     (taxonRank == null || SLICEABLE_RANKS.has(taxonRank.toUpperCase()));
+  const slicingEnabled = slicedByMap || highlightsSlices;
   const rankLabel =
     taxonRank == null
       ? 'Species'
@@ -237,7 +246,7 @@ function SpeciesEnvironmentSectionComponent({
     taxonId,
     variableId,
     variables,
-    onHighlightChange,
+    onHighlightChange: slicedByMap ? undefined : onHighlightChange,
     locationGid,
     phenology,
     startTimestamp,
@@ -245,7 +254,8 @@ function SpeciesEnvironmentSectionComponent({
     polygon,
     units,
     pinnedObservation,
-    slicingEnabled,
+    slicingEnabled: highlightsSlices,
+    slicedCount: slicedByMap ? slicedCount : undefined,
     cbMode: settings?.cbMode ?? null,
     colormap: settings?.colormap ?? null,
     initialChain,
@@ -539,7 +549,7 @@ function SpeciesEnvironmentSectionComponent({
               }
               anyFilterActive={displayState?.anyFilterActive ?? false}
               environmentNoun={environmentNoun}
-              onSelect={handleCategorySelect}
+              onSelect={slicingEnabled ? handleCategorySelect : undefined}
               descriptionColor={palette.text.default.secondary}
               fillColor={palette.background.brand.default}
               selectedFillColor={palette.background.brand.default}
@@ -581,7 +591,7 @@ function SpeciesEnvironmentSectionComponent({
                     }
                     anyFilterActive={displayState?.anyFilterActive ?? false}
                     environmentNoun={environmentNoun}
-                    onSelect={handleCategorySelect}
+                    onSelect={slicingEnabled ? handleCategorySelect : undefined}
                     descriptionColor={palette.text.default.secondary}
                     highlightOutlineColor='#F59E0B'
                     homeHighlightOutlineColor={palette.background.brand.default}

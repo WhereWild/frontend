@@ -11,6 +11,7 @@ const mockPush = jest.fn();
 
 jest.mock('expo-router', () => ({
   useRouter: () => ({ push: mockPush }),
+  usePathname: () => '/',
 }));
 
 jest.mock('@/hooks/useResponsive', () => ({

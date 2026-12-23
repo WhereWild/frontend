@@ -57,7 +57,9 @@ import {
   TOGGLE_AUTO_ADAPT_MESSAGE_TYPE,
   TILE_CLASSES_SYNC_MESSAGE_TYPE,
   POINT_STYLES_UPDATE_MESSAGE_TYPE,
+  POINTS_PATCH_MESSAGE_TYPE,
   POINTS_UPDATE_MESSAGE_TYPE,
+  diffOccurrences,
   POLYGON_CLEARED_MESSAGE_TYPE,
   POLYGON_DRAW_START_MESSAGE_TYPE,
   POLYGON_DRAW_END_MESSAGE_TYPE,
@@ -120,8 +122,10 @@ export type MapBounds = {
   south: number;
   east: number;
   west: number;
+  /** In MapLibre's convention (the world is 512 * 2^zoom px), on both renderers. */
+  zoom?: number;
 };
-type MapBoundsMessage = { type: 'mapBounds' } & MapBounds;
+type MapBoundsMessage = { type: 'mapBounds'; moving?: boolean } & MapBounds;
 
 function isMapBoundsMessage(msg: unknown): msg is MapBoundsMessage {
   if (!msg || typeof msg !== 'object') return false;
@@ -133,6 +137,16 @@ function isMapBoundsMessage(msg: unknown): msg is MapBoundsMessage {
     typeof m.east === 'number' &&
     typeof m.west === 'number'
   );
+}
+
+/** Calls onMapMove for every report, and onMapBounds once the map has settled. */
+function forwardMapBounds(
+  { north, south, east, west, zoom, moving }: MapBoundsMessage,
+  onMapBounds?: (bounds: MapBounds) => void,
+  onMapMove?: (bounds: Required<MapBounds>) => void,
+) {
+  if (zoom != null) onMapMove?.({ north, south, east, west, zoom });
+  if (!moving) onMapBounds?.({ north, south, east, west, zoom });
 }
 
 function isPointValueMessage(msg: unknown): msg is PointValueMessage {
@@ -202,6 +216,8 @@ type SpeciesOccurrenceMapProps = {
   // avoids that.
   variableDataLoading?: boolean;
   onMapBounds?: (bounds: MapBounds) => void;
+  /** Like onMapBounds, but also called repeatedly while the map is moving. */
+  onMapMove?: (bounds: Required<MapBounds>) => void;
   disableObservationQuery?: boolean;
   varUnits?: string | null;
   gradientStops?: [number, number, number][] | null;
@@ -356,6 +372,7 @@ export function SpeciesOccurrenceMap({
   dotMax = null,
   variableDataLoading = false,
   onMapBounds,
+  onMapMove,
   disableObservationQuery = false,
   varUnits = null,
   gradientStops = null,
@@ -506,12 +523,7 @@ export function SpeciesOccurrenceMap({
       }
 
       if (isMapBoundsMessage(msg)) {
-        onMapBounds?.({
-          north: msg.north,
-          south: msg.south,
-          east: msg.east,
-          west: msg.west,
-        });
+        forwardMapBounds(msg, onMapBounds, onMapMove);
         return;
       }
 
@@ -580,6 +592,7 @@ export function SpeciesOccurrenceMap({
       onTileClasses,
       onPointValue,
       onMapBounds,
+      onMapMove,
       openExternalUrl,
       onLocationPicked,
       onPolygonDrawn,
@@ -870,7 +883,7 @@ export function SpeciesOccurrenceMap({
   // pre-toggle behavior of always showing the overlay whenever a
   // heatmapTileUrl is provided.
   const effectiveBasemapMode = enableBasemapModeToggle
-    ? (settings?.basemapMode ?? 'standard')
+    ? (settings?.basemapMode ?? 'satellite')
     : 'variable';
   const initialBasemapMode = React.useRef(effectiveBasemapMode);
   const initialAutoAdaptApplicable = React.useRef(autoAdaptApplicable);
@@ -893,6 +906,12 @@ export function SpeciesOccurrenceMap({
   // the live value on mount for the same reason as lastSyncedOccurrences:
   // the initial html build already reflects whatever's current.
   const lastRefitKey = React.useRef(refitOnOccurrencesChange);
+  // The colors and values behind what's on the map, or null when unknown.
+  const lastSentStyle = React.useRef<{
+    inputs: unknown[];
+    values: Map<string, number> | null | undefined;
+  } | null>(null);
+  const initialRefitKey = React.useRef(refitOnOccurrencesChange);
 
   // The refs above are meant to capture "whatever was true when the current
   // WebView/iframe document was built," not "whatever was true on this
@@ -929,6 +948,7 @@ export function SpeciesOccurrenceMap({
     initialClassShapes.current = variableDataLoading ? null : classShapes;
     initialMarkerOutlineEnabled.current = markerOutlineEnabled;
     initialOccurrences.current = occurrences;
+    initialRefitKey.current = refitOnOccurrencesChange;
     initialObservationValues.current = variableDataLoading
       ? null
       : observationValues;
@@ -1121,6 +1141,11 @@ export function SpeciesOccurrenceMap({
 
   React.useEffect(() => {
     setMapReady(false);
+    // A rebuilt document (e.g. a theme switch) contains the frozen initial
+    // points, so anything newer has to be sent to it again once it's ready.
+    lastSyncedOccurrences.current = initialOccurrences.current;
+    lastRefitKey.current = initialRefitKey.current;
+    lastSentStyle.current = null;
   }, [html]);
 
   const highlightMessage = React.useMemo(
@@ -1230,8 +1255,13 @@ export function SpeciesOccurrenceMap({
   // combination — every dot flashing nodata/default until the next message
   // caught it up. One message, one handler, one repaint removes that
   // ordering hazard structurally instead of by gating each one separately.
+  //
+  // When the set of points itself changed, the same scale goes out with the
+  // new points instead: sending both messages would redraw everything twice.
   React.useEffect(() => {
-    if (!preserveMapPosition || !mapReady || variableDataLoading) return;
+    if (!preserveMapPosition || !mapReady) return;
+    const pointsChanged = occurrences !== lastSyncedOccurrences.current;
+    if (variableDataLoading && !pointsChanged) return;
     // Deliberately NOT skipped when there are zero points to update (e.g.
     // maps.tsx, which always passes occurrences={[]} since it has no
     // occurrence markers at all) — this message is the only place the
@@ -1242,25 +1272,81 @@ export function SpeciesOccurrenceMap({
     // whatever the iframe was first built with, so switching to e.g. a
     // circular variable on the no-markers map never updated IS_CIRCULAR —
     // the popup fell through to the plain value with no dot/unit.
-    const updates = computePointStyleUpdates(
-      occurrences,
-      observationValues,
+    const scale = variableDataLoading
+      ? {}
+      : {
+          dotMin,
+          dotMax,
+          isCircular,
+          classColors: classColors ? Object.fromEntries(classColors) : null,
+          classLabels: classLabels ? Object.fromEntries(classLabels) : null,
+          gradientStops: gradientStops ?? null,
+          aspectStops: aspectStops ?? null,
+        };
+    const styleInputs = [
+      dotMin,
+      dotMax,
+      isCircular,
       classColors,
       classLabels,
       classShapes,
       circularShapesEnabled,
-    );
-    const msg: Record<string, unknown> = {
-      type: POINT_STYLES_UPDATE_MESSAGE_TYPE,
-      points: updates,
-      dotMin,
-      dotMax,
-      isCircular,
-      classColors: classColors ? Object.fromEntries(classColors) : null,
-      classLabels: classLabels ? Object.fromEntries(classLabels) : null,
-      gradientStops: gradientStops ?? null,
-      aspectStops: aspectStops ?? null,
-    };
+      gradientStops,
+      aspectStops,
+    ];
+    const previousStyle = lastSentStyle.current;
+    lastSentStyle.current = variableDataLoading
+      ? null
+      : { inputs: styleInputs, values: observationValues };
+    let msg: Record<string, unknown>;
+    if (pointsChanged) {
+      // Refit to the new results unless refitOnOccurrencesChange says this
+      // isn't a new dataset (see that prop's doc comment).
+      const shouldRefit =
+        refitOnOccurrencesChange === undefined ||
+        refitOnOccurrencesChange !== lastRefitKey.current;
+      // Panning mostly keeps the same dots, so send just the difference.
+      const patch =
+        !shouldRefit &&
+        !variableDataLoading &&
+        previousStyle?.inputs.every((input, i) => input === styleInputs[i])
+          ? diffOccurrences(
+              lastSyncedOccurrences.current,
+              occurrences,
+              previousStyle.values,
+              observationValues,
+            )
+          : null;
+      lastSyncedOccurrences.current = occurrences;
+      lastRefitKey.current = refitOnOccurrencesChange;
+      msg = {
+        ...(patch
+          ? { type: POINTS_PATCH_MESSAGE_TYPE, removed: patch.removed }
+          : { ...scale, type: POINTS_UPDATE_MESSAGE_TYPE }),
+        points: preparePointsForMapHtml(
+          patch ? patch.added : occurrences,
+          observationValues,
+          classColors,
+          classLabels,
+          classShapes,
+          circularShapesEnabled,
+        ),
+        preserveViewport: !shouldRefit,
+      };
+    } else {
+      msg = {
+        ...scale,
+        type: POINT_STYLES_UPDATE_MESSAGE_TYPE,
+        points: computePointStyleUpdates(
+          occurrences,
+          observationValues,
+          classColors,
+          classLabels,
+          classShapes,
+          circularShapesEnabled,
+        ),
+      };
+    }
     if (Platform.OS === 'web') {
       iframeRef.current?.contentWindow?.postMessage(msg, '*');
     } else {
@@ -1281,54 +1367,7 @@ export function SpeciesOccurrenceMap({
     isCircular,
     gradientStops,
     aspectStops,
-  ]);
-
-  // Fires only when occurrences itself changes (a genuinely different set
-  // of points — e.g. a location/phenology filter refetching from the
-  // backend, or the upload page's offline client-side filter), as opposed
-  // to the pointStylesUpdate effect above, which fires when the same
-  // occurrences just need new colors. Rebuilds the marker layer either
-  // way; refits the viewport to the new results UNLESS refitOnOccurrences
-  // Change says this particular swap isn't a "new dataset" (see that
-  // prop's doc comment) — holding position wouldn't make sense for a
-  // genuinely different dataset, but would for e.g. a region-filter toggle
-  // over the same underlying data.
-  React.useEffect(() => {
-    if (!preserveMapPosition || !mapReady) return;
-    if (occurrences === lastSyncedOccurrences.current) return;
-    lastSyncedOccurrences.current = occurrences;
-    const shouldRefit =
-      refitOnOccurrencesChange === undefined ||
-      refitOnOccurrencesChange !== lastRefitKey.current;
-    lastRefitKey.current = refitOnOccurrencesChange;
-    const newPoints = preparePointsForMapHtml(
-      occurrences,
-      observationValues,
-      classColors,
-      classLabels,
-      classShapes,
-      circularShapesEnabled,
-    );
-    const msg = {
-      type: POINTS_UPDATE_MESSAGE_TYPE,
-      points: newPoints,
-      preserveViewport: !shouldRefit,
-    };
-    if (Platform.OS === 'web') {
-      iframeRef.current?.contentWindow?.postMessage(msg, '*');
-    } else {
-      webViewRef.current?.postMessage(JSON.stringify(msg));
-    }
-  }, [
-    preserveMapPosition,
-    mapReady,
-    occurrences,
     refitOnOccurrencesChange,
-    observationValues,
-    classColors,
-    classLabels,
-    classShapes,
-    circularShapesEnabled,
   ]);
 
   React.useEffect(() => {
@@ -1397,12 +1436,7 @@ export function SpeciesOccurrenceMap({
       }
 
       if (frameWindow && source === frameWindow && isMapBoundsMessage(data)) {
-        onMapBounds?.({
-          north: data.north,
-          south: data.south,
-          east: data.east,
-          west: data.west,
-        });
+        forwardMapBounds(data, onMapBounds, onMapMove);
         return;
       }
 
@@ -1645,6 +1679,7 @@ export function SpeciesOccurrenceMap({
     handlePinObservation,
     onBoundsChange,
     onMapBounds,
+    onMapMove,
     onTileClasses,
     onPointValue,
     openExternalUrl,

@@ -32,7 +32,10 @@ import { useEnvironmentStats } from './useEnvironmentStats';
 import { useEnvironmentVariableSelection } from './useEnvironmentVariableSelection';
 import { useHomeLocationPin } from './useHomeLocationPin';
 import type { CbMode } from '../speciesOccurrenceMap/cbColors';
-import type { ColormapId } from '../speciesOccurrenceMap/variableColors';
+import {
+  DEFAULT_COLORMAP,
+  type ColormapId,
+} from '../speciesOccurrenceMap/variableColors';
 import {
   isVariableOrdinal,
   parseClassId,
@@ -72,6 +75,9 @@ type UseSpeciesEnvironmentStateParams = {
   } | null;
   /** When false, suppresses slice and category-sample network requests. */
   slicingEnabled?: boolean;
+  /** Overrides how many observations the selected range is said to match;
+   * null while unknown. */
+  slicedCount?: number | null;
   /** Accessibility color mode (colorblind/achromatopsia) — used for nominal
    * pinned/unobserved-category badge colors. Not used for ordinal variables
    * (see colormap below). */
@@ -156,6 +162,7 @@ export function useSpeciesEnvironmentState({
   units,
   pinnedObservation,
   slicingEnabled = true,
+  slicedCount,
   cbMode = null,
   colormap = null,
   initialChain,
@@ -180,7 +187,7 @@ export function useSpeciesEnvironmentState({
   const isOrdinalVariable = isVariableOrdinal(selectedVariableMeta);
   const colorMode = resolveColorMode(
     isOrdinalVariable,
-    colormap ?? 'viridis',
+    colormap ?? DEFAULT_COLORMAP,
     cbMode,
   );
   // See components/sections/speciesOccurrenceMap/ordinalColorMode.ts --
@@ -190,7 +197,7 @@ export function useSpeciesEnvironmentState({
   const ordinalFallbackColor = useOrdinalFallbackColor(
     isOrdinalVariable,
     selectedVariableMeta,
-    colormap ?? 'viridis',
+    colormap ?? DEFAULT_COLORMAP,
   );
 
   // useEnvironmentStats needs the active chain (to send as `extra`, so the
@@ -778,7 +785,8 @@ export function useSpeciesEnvironmentState({
     isCategorical,
     isCircular: isCircularForMeta,
     selectedDensityRanges,
-    rangeObservationCount: rangeObservationItems.length,
+    rangeObservationCount:
+      slicedCount === undefined ? rangeObservationItems.length : slicedCount,
     observationCount: stats?.observationCount,
     summaryCount: summary?.count,
     categoricalTotalSamples: categoricalSummary?.totalSamples,

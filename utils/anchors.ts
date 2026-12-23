@@ -19,7 +19,16 @@ export function scrollToElementId(id: string) {
   if (typeof document === 'undefined') {
     return;
   }
-  document.getElementById(id)?.scrollIntoView();
+  const first = document.getElementById(id);
+  // Pages below the current one in the stack stay in the DOM, hidden, and can
+  // hold the same id (two species pages both have "observations").
+  const visible =
+    first?.getClientRects?.().length === 0
+      ? Array.from(document.querySelectorAll(`[id="${CSS.escape(id)}"]`)).find(
+          (element) => element.getClientRects().length > 0,
+        )
+      : first;
+  visible?.scrollIntoView();
 }
 
 // Style to pair with an anchor target's nativeID: `scroll-margin-top` keeps

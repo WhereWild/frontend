@@ -291,6 +291,7 @@ export default function Search() {
   const {
     nativeSearchQuery,
     setNativeSearchQuery,
+    queryPending,
     searchContext,
     searchResults,
     searchSortDensity,
@@ -366,11 +367,32 @@ export default function Search() {
       ? { start: pageHighlight.end, end: pageHighlight.start }
       : pageHighlight;
 
-  const resultsMessage = searchContext
-    ? searchContext
-    : !searching && searchResults.length === 0
-      ? 'Enter a search term to see results.'
-      : '';
+  // A ranking can only be asked for once the variables that can be ranked are
+  // there and one of them is picked, which takes a request of its own.
+  const {
+    withinTaxonId,
+    descendantRank,
+    sortVariable: rankedVariable,
+    sortMetric: rankedMetric,
+  } = filters.filterParams;
+  const rankingPending =
+    withinTaxonId != null &&
+    descendantRank != null &&
+    !(rankedVariable && rankedMetric) &&
+    (filters.sortVariableLoading || filters.sortVariableOptions.length > 0);
+  const loading =
+    searching ||
+    rankingPending ||
+    routeStateHydrationPending ||
+    (queryPending && searchResults.length === 0);
+
+  const resultsMessage = loading
+    ? ''
+    : searchContext
+      ? searchContext
+      : searchResults.length === 0
+        ? 'Enter a search term to see results.'
+        : '';
   const resultSlotCount = filters.numberOfResults;
   const loadingResults = useMemo(
     () => Array.from({ length: resultSlotCount }, (_, index) => index),
@@ -378,7 +400,7 @@ export default function Search() {
   );
   const renderedResults = loadingResults.map((index) => {
     const item = searchResults[index];
-    const isVisible = searching || Boolean(item);
+    const isVisible = loading || Boolean(item);
 
     return (
       <View
@@ -393,7 +415,7 @@ export default function Search() {
           !isVisible ? styles.resultSlotHidden : undefined,
         ]}
       >
-        {searching ? (
+        {loading ? (
           <SpeciesCard
             loading
             loadingPatternSeed={index}
@@ -502,7 +524,7 @@ export default function Search() {
                   <ThemedText variant='body'>{resultsMessage}</ThemedText>
                 </View>
               </View>
-              {searchSortDensity ? (
+              {searchSortDensity && !loading ? (
                 <RankDensityChart
                   density={searchSortDensity.density}
                   highlight={sortDensityHighlight}

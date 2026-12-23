@@ -81,7 +81,7 @@ describe('SystemStatusView', () => {
       const { toJSON } = render(<SystemStatusView isLoading status={null} />);
       expect(toJSON()).not.toBeNull();
       // ActivityIndicator renders, no card titles present
-      expect(screen.queryByText('Pipeline')).toBeNull();
+      expect(screen.queryByText('GBIF Data Refresh')).toBeNull();
     });
   });
 
@@ -89,7 +89,7 @@ describe('SystemStatusView', () => {
     it('shows the error message when no status is available', () => {
       render(<SystemStatusView status={null} error='Failed to reach server' />);
       expect(screen.getByText(/Failed to reach server/)).toBeTruthy();
-      expect(screen.queryByText('Pipeline')).toBeNull();
+      expect(screen.queryByText('GBIF Data Refresh')).toBeNull();
     });
   });
 
@@ -185,7 +185,7 @@ describe('SystemStatusView', () => {
   describe('running state', () => {
     it('renders all five section cards', () => {
       render(<SystemStatusView status={MOCK_STATUS_RUNNING} />);
-      expect(screen.getByText('Pipeline')).toBeTruthy();
+      expect(screen.getByText('GBIF Data Refresh')).toBeTruthy();
       expect(screen.getByText('Temporal')).toBeTruthy();
       expect(screen.getByText('Basemap')).toBeTruthy();
       expect(screen.getByText('Upload Queue')).toBeTruthy();

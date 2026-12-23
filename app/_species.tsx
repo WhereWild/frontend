@@ -75,7 +75,9 @@ import {
 } from '@/hooks/upload/uploadWorkflowHelpers';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useResponsive } from '@/hooks/useResponsive';
+import { isAddressBarAt, readAddressBar } from '@/hooks/useAddressBar';
 import { useScrollToHash } from '@/hooks/useScrollToHash';
+import { useUrlQuerySync } from '@/hooks/useUrlQuerySync';
 import { getResponsiveContentContainerStyle } from '@/constants/responsiveStyles';
 import React from 'react';
 import {
@@ -88,6 +90,7 @@ import {
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { SpeciesLocationFilters } from '@/components/sections/SpeciesLocationFilters';
 import { SpeciesObservationFilters } from '@/components/sections/SpeciesObservationFilters';
+import { useOccurrenceTiles } from '@/hooks/species/useOccurrenceTiles';
 import { useSpeciesOccurrences } from '@/hooks/species/useSpeciesOccurrences';
 import { useSpeciesLocationFilters } from '@/hooks/species/useSpeciesLocationFilters';
 import { useSpeciesRouteLocationHydration } from '@/hooks/species/useSpeciesRouteLocationHydration';
@@ -231,6 +234,7 @@ export type SpeciesScreenData = Pick<
   | 'allObscured'
   | 'taxonRank'
   | 'largeTaxon'
+  | 'occurrenceTiles'
 >;
 
 export const LOCATION_SEARCH_LIMIT = 500;
@@ -337,6 +341,7 @@ export default function Species({
     allObscured,
     taxonRank,
     largeTaxon,
+    occurrenceTiles,
   } = data;
   const colorScheme = useColorScheme();
   const mode = colorScheme === 'dark' ? 'dark' : 'light';
@@ -355,6 +360,8 @@ export default function Species({
   // `#section?variable=x` instead of `?variable=x#section`), in which case
   // useLocalSearchParams never sees the query param at all — recover it
   // straight from the raw hash as a fallback.
+  // Only at mount: later the address bar can belong to a page on top of this one.
+  const [mountPathname] = React.useState(pathname);
   const getRouteParamWithHashFallback = React.useCallback(
     (key: string, fromSearchParams: string | undefined) => {
       if (typeof fromSearchParams === 'string') {
@@ -363,12 +370,12 @@ export default function Species({
       if (Platform.OS !== 'web' || typeof window === 'undefined') {
         return undefined;
       }
-      const match = window.location.hash.match(
-        new RegExp(`[?&]${key}=([^&]+)`),
-      );
-      return match ? decodeURIComponent(match[1]) : undefined;
+      if (!isAddressBarAt(mountPathname)) {
+        return undefined;
+      }
+      return readAddressBar().params.get(key) ?? undefined;
     },
-    [],
+    [mountPathname],
   );
   // Lets links target a specific environment variable directly, e.g.
   // /species/<id>/<slug>?variable=elevation.
@@ -449,7 +456,11 @@ export default function Species({
     webHeaderHeight,
   ]);
 
-  const shouldRenderOccurrenceMap = Boolean(taxonId) && !largeTaxon;
+  // Too big to load whole: the map fetches what's in view instead, if the
+  // backend has the index for it.
+  const isTiled = Boolean(largeTaxon && occurrenceTiles);
+  const shouldRenderOccurrenceMap =
+    Boolean(taxonId) && (!largeTaxon || isTiled);
   const isOccurrenceMapReadyToRender = shouldRenderObservationMapFrame({
     measuredWebHeaderHeight: webHeaderHeight,
     platform: Platform.OS,
@@ -530,19 +541,30 @@ export default function Species({
     onCountyChange,
   });
 
-  const {
-    occurrences: fetchedOccurrences,
-    loading: occurrenceLoading,
-    error: occurrenceError,
-    phenologyCounts,
-    phenologyNoData,
-  } = useSpeciesOccurrences({
+  const wholeTaxon = useSpeciesOccurrences({
     taxonId: largeTaxon ? undefined : taxonId,
     locationGid: finalLocationGid,
     phenology: selectedPhenology,
     startTimestamp,
     endTimestamp,
   });
+  const tiled = useOccurrenceTiles({
+    taxonId: isTiled ? taxonId : undefined,
+    locationGid: finalLocationGid,
+    phenology: selectedPhenology,
+    startTimestamp,
+    endTimestamp,
+    variableId: selectedVariableMeta?.id,
+    slices: activeChain.map((entry) => entry.extra),
+    unitSystem: units,
+  });
+  const {
+    occurrences: fetchedOccurrences,
+    loading: occurrenceLoading,
+    error: occurrenceError,
+    phenologyCounts,
+    phenologyNoData,
+  } = isTiled ? tiled : wholeTaxon;
 
   // Applies routePhenology once the taxon's available phenology options are
   // known — a no-op if it's not one of them (e.g. this species has no
@@ -620,7 +642,8 @@ export default function Species({
     React.useMemo<SpeciesOccurrence | null>(() => {
       if (
         !highlightedOccurrenceLookup ||
-        highlightedOccurrenceLookup.ingested ||
+        // A tiled map may not have loaded (or may be thinning out) this one.
+        (highlightedOccurrenceLookup.ingested && !isTiled) ||
         highlightedOccurrenceLookup.latitude == null ||
         highlightedOccurrenceLookup.longitude == null ||
         highlightedOccurrenceLookup.taxonId !== taxonId
@@ -636,7 +659,7 @@ export default function Species({
         mediaLicense: highlightedOccurrenceLookup.mediaLicense,
         mediaLicenseUrl: highlightedOccurrenceLookup.mediaLicenseUrl,
       };
-    }, [highlightedOccurrenceLookup, taxonId]);
+    }, [highlightedOccurrenceLookup, isTiled, taxonId]);
 
   const occurrencesBeforeRegionFilter = React.useMemo(() => {
     if (!highlightedSyntheticOccurrence) {
@@ -707,88 +730,21 @@ export default function Species({
     return encodePolygonsParam(activePolygons);
   }, [drawnPolygons]);
 
-  // Mirrors the current variable/location/phenology/pin/region selections
-  // into the URL's query string as they change, so copying the address bar
-  // reproduces this exact view — one-directional (state -> URL only) and
-  // replaceState-based, unlike search.tsx's fuller push/pop history sync:
-  // reading these back out of the URL only ever needs to happen once, on
-  // initial mount (see the hydration effects above/below), so there's no
-  // need for back/forward-aware history entries here.
-  React.useEffect(() => {
-    if (Platform.OS !== 'web' || typeof window === 'undefined') {
-      return;
-    }
-    const params = new URLSearchParams(window.location.search);
-    const setOrDelete = (key: string, value: string | null | undefined) => {
-      if (value) {
-        params.set(key, value);
-      } else {
-        params.delete(key);
-      }
-    };
-    setOrDelete('variable', selectedVariableMeta?.id ?? null);
-    setOrDelete('location', finalLocationGid);
-    setOrDelete('phenology', selectedPhenology);
+  // Mirrors the current selections into the URL. They're only read back once,
+  // on mount (see the hydration effects above/below).
+  useUrlQuerySync({
+    variable: selectedVariableMeta?.id,
+    location: finalLocationGid,
+    phenology: selectedPhenology,
     // Covers both a real observation pin and a background map pin (the
     // synthetic "point:<lat>,<lon>" id) — see highlightObservationId's
-    // hydration below, which already knows how to read either kind back.
-    setOrDelete(
-      'highlightObservation',
-      pinnedObservation?.catalogNumber ?? null,
-    );
-    setOrDelete('region', encodedRegionPolygon);
-    const query = params.toString();
-    const nextUrl = `${pathname}${query ? `?${query}` : ''}${window.location.hash}`;
-    const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-    if (nextUrl !== currentUrl) {
-      window.history.replaceState(null, '', nextUrl);
-    }
-  }, [
-    pathname,
-    selectedVariableMeta?.id,
-    finalLocationGid,
-    selectedPhenology,
-    pinnedObservation?.catalogNumber,
-    encodedRegionPolygon,
-  ]);
-
-  // Same idea as the sync effect above, but debounced and split out on its
-  // own — a slice can be actively dragged (density range) or built up
-  // across several quick clicks (category pills), and activeChain changes
-  // on every one of those intermediate steps. Writing the URL on every tick
-  // would spam history.replaceState mid-gesture instead of once the
-  // selection actually settles.
-  const sliceUrlSyncTimeoutRef = React.useRef<ReturnType<
-    typeof setTimeout
-  > | null>(null);
-  React.useEffect(() => {
-    if (Platform.OS !== 'web' || typeof window === 'undefined') {
-      return;
-    }
-    if (sliceUrlSyncTimeoutRef.current) {
-      clearTimeout(sliceUrlSyncTimeoutRef.current);
-    }
-    const encodedChain = encodeChainParam(activeChain);
-    sliceUrlSyncTimeoutRef.current = setTimeout(() => {
-      const params = new URLSearchParams(window.location.search);
-      if (encodedChain) {
-        params.set('slice', encodedChain);
-      } else {
-        params.delete('slice');
-      }
-      const query = params.toString();
-      const nextUrl = `${pathname}${query ? `?${query}` : ''}${window.location.hash}`;
-      const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-      if (nextUrl !== currentUrl) {
-        window.history.replaceState(null, '', nextUrl);
-      }
-    }, 600);
-    return () => {
-      if (sliceUrlSyncTimeoutRef.current) {
-        clearTimeout(sliceUrlSyncTimeoutRef.current);
-      }
-    };
-  }, [pathname, activeChain]);
+    // hydration, which already knows how to read either kind back.
+    highlightObservation: pinnedObservation?.catalogNumber ?? null,
+    region: encodedRegionPolygon,
+  });
+  // A slice can be actively dragged or built up over several quick clicks, so
+  // it's written once the selection settles.
+  useUrlQuerySync({ slice: encodeChainParam(activeChain) }, 600);
 
   // While a new region is actively being drawn, show the unfiltered set on
   // the map instead of `occurrences` — otherwise, once one region already
@@ -893,7 +849,7 @@ export default function Species({
   }, []);
 
   const handleMapBounds = React.useCallback((bounds: MapBounds) => {
-    setMapBounds(bounds);
+    React.startTransition(() => setMapBounds(bounds));
   }, []);
 
   const handleVariableMetaChange = React.useCallback(
@@ -921,7 +877,8 @@ export default function Species({
   );
 
   React.useEffect(() => {
-    if (!taxonId || !selectedVariableMeta?.id || !shouldRenderOccurrenceMap) {
+    // Tiles carry their own values; this whole-taxon endpoint rejects large taxa.
+    if (!taxonId || !selectedVariableMeta?.id || largeTaxon) {
       setFetchedObservationValues(null);
       setVariableValuesLoading(false);
       return;
@@ -978,7 +935,7 @@ export default function Species({
     return () => {
       cancelled = true;
     };
-  }, [taxonId, selectedVariableMeta, units, shouldRenderOccurrenceMap]);
+  }, [taxonId, selectedVariableMeta, units, largeTaxon]);
 
   // fetchedObservationValues (above) only covers this taxon's normal
   // ingested occurrences — a not-ingested highlighted observation
@@ -1050,18 +1007,29 @@ export default function Species({
     highlightedOccurrenceLookup,
   ]);
 
+  const baseObservationValues = isTiled
+    ? tiled.values
+    : fetchedObservationValues;
+  const dotMin = isTiled ? (tiled.valueRange?.q01 ?? null) : obsDotMin;
+  const dotMax = isTiled ? (tiled.valueRange?.q99 ?? null) : obsDotMax;
+  const labelMin = isTiled ? (tiled.valueRange?.min ?? null) : obsLabelMin;
+  const labelMax = isTiled ? (tiled.valueRange?.max ?? null) : obsLabelMax;
+  const variableDataLoading = isTiled
+    ? tiled.values === null
+    : variableValuesLoading;
+
   const observationValues = React.useMemo(() => {
     if (!highlightedSyntheticOccurrence || highlightedPointValue == null) {
-      return fetchedObservationValues;
+      return baseObservationValues;
     }
-    const merged = new Map(fetchedObservationValues ?? []);
+    const merged = new Map(baseObservationValues ?? []);
     merged.set(
       String(highlightedSyntheticOccurrence.catalogNumber),
       highlightedPointValue,
     );
     return merged;
   }, [
-    fetchedObservationValues,
+    baseObservationValues,
     highlightedSyntheticOccurrence,
     highlightedPointValue,
   ]);
@@ -1272,23 +1240,23 @@ export default function Species({
     }) as [string, string, string, string];
   }, [selectedCircularColormap]);
 
-  // A slice (a histogram-bucket highlight from the environment chart) is a
-  // more specific signal than "in view" — when one is active, show exactly
-  // what's sliced instead of whatever the map viewport happens to contain.
+  // What's on screen: inside the map view and, when there's a slice, part of it.
+  // (A tiled map's occurrences are already sliced.)
   const gallerySourceCatalogs = React.useMemo(() => {
-    if (highlightedCatalogs.length > 0) {
-      return highlightedCatalogs.map((catalog) => String(catalog));
-    }
+    const highlighted = new Set(highlightedCatalogs.map(String));
     return occurrences
-      .filter((occ) => {
-        if (!mapBounds) return true;
-        return !(
-          occ.latitude < mapBounds.south ||
-          occ.latitude > mapBounds.north ||
-          occ.longitude < mapBounds.west ||
-          occ.longitude > mapBounds.east
-        );
-      })
+      .filter(
+        (occ) =>
+          (highlighted.size === 0 ||
+            highlighted.has(String(occ.catalogNumber))) &&
+          (!mapBounds ||
+            !(
+              occ.latitude < mapBounds.south ||
+              occ.latitude > mapBounds.north ||
+              occ.longitude < mapBounds.west ||
+              occ.longitude > mapBounds.east
+            )),
+      )
       .map((occ) => String(occ.catalogNumber));
   }, [occurrences, highlightedCatalogs, mapBounds]);
 
@@ -1421,8 +1389,8 @@ export default function Species({
       classShapes,
       circularShapesEnabled,
       isCircular,
-      dotMin: obsDotMin,
-      dotMax: obsDotMax,
+      dotMin,
+      dotMax,
       gradientStops:
         selectedVariableMeta && !isCategorical && !isCircular
           ? COLORMAPS[selectedColormap].stops
@@ -1476,8 +1444,8 @@ export default function Species({
     classLabels,
     classShapes,
     circularShapesEnabled,
-    obsDotMin,
-    obsDotMax,
+    dotMin,
+    dotMax,
     selectedColormap,
     selectedCircularColormap,
   ]);
@@ -1596,13 +1564,15 @@ export default function Species({
                   selectedPhenology={selectedPhenology}
                   onPhenologyChange={setSelectedPhenology}
                   phenologyCounts={phenologyCounts}
-                  disabled={largeTaxon}
+                  disabled={largeTaxon && !isTiled}
                 />
 
                 <SpeciesEnvironmentSection
                   taxonId={taxonId}
                   taxonRank={taxonRank}
                   largeTaxon={largeTaxon}
+                  slicedByMap={isTiled}
+                  slicedCount={tiled.slicedCount}
                   variableId={routeVariableId}
                   onHighlightChange={setHighlightedCatalogs}
                   onVariableMetaChange={handleVariableMetaChange}
@@ -1620,7 +1590,7 @@ export default function Species({
             )}
           </View>
 
-          {largeTaxon && Boolean(taxonId) && (
+          {largeTaxon && !isTiled && Boolean(taxonId) && (
             <SectionShell responsive={responsive}>
               <View
                 style={{
@@ -1682,7 +1652,9 @@ export default function Species({
                     )
                   }
                   occurrences={mapOccurrences}
-                  refitOnOccurrencesChange={occurrencesBeforeRegionFilter}
+                  refitOnOccurrencesChange={
+                    isTiled ? tiled.refitKey : occurrencesBeforeRegionFilter
+                  }
                   loading={occurrenceLoading}
                   error={occurrenceError}
                   highlightedCatalogs={highlightedCatalogs}
@@ -1692,6 +1664,7 @@ export default function Species({
                   onPinObservation={handlePinObservation}
                   onPointValue={handleMapPointValue}
                   onMapBounds={handleMapBounds}
+                  onMapMove={tiled.onViewportChange}
                   pointQueryUrl={
                     selectedVariableMeta?.id
                       ? `${BACKEND_BASE}/gis/point?variable=${encodeURIComponent(selectedVariableMeta.id)}&unit_system=${encodeURIComponent(units ?? '')}&colormap=${encodeURIComponent(selectedColormap)}`
@@ -1712,9 +1685,9 @@ export default function Species({
                   classShapes={classShapes}
                   markerOutlineEnabled={effectiveOutline}
                   circularShapesEnabled={circularShapesEnabled}
-                  dotMin={obsDotMin}
-                  dotMax={obsDotMax}
-                  variableDataLoading={variableValuesLoading}
+                  dotMin={dotMin}
+                  dotMax={dotMax}
+                  variableDataLoading={variableDataLoading}
                   varUnits={
                     selectedVariableMeta &&
                     !isVariableCategorical(selectedVariableMeta) &&
@@ -1744,11 +1717,11 @@ export default function Species({
                 {selectedVariableMeta &&
                   !isVariableCategorical(selectedVariableMeta) &&
                   !isVariableCircular(selectedVariableMeta) &&
-                  obsLabelMin != null &&
-                  obsLabelMax != null && (
+                  labelMin != null &&
+                  labelMax != null && (
                     <MapVariableLegend
-                      min={obsLabelMin}
-                      max={obsLabelMax}
+                      min={labelMin}
+                      max={labelMax}
                       units={selectedVariableMeta.units}
                       pinnedValue={pinnedPointValue}
                       barSvgStops={COLORMAPS[selectedColormap].barSvgStops}

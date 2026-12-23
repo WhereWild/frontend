@@ -14,11 +14,12 @@ import { useDataSources } from '@/hooks/useDataSources';
 import { SourceAttribution } from '@/components/sections/SourceAttribution';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useResponsive } from '@/hooks/useResponsive';
+import { useUrlQuerySync } from '@/hooks/useUrlQuerySync';
 import Head from 'expo-router/head';
-import { useLocalSearchParams, usePathname } from 'expo-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useLocalSearchParams } from 'expo-router';
+import { useEffect, useMemo, useState } from 'react';
 import { useSettings } from '@/context/SettingsContext';
-import { Platform, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import type { EnvironmentVariableOption } from '@/components/sections/speciesEnvironment/model';
 import {
   formatValue,
@@ -68,23 +69,14 @@ const FALLBACK_VARIABLES: EnvironmentVariableOption[] = [
   },
 ];
 
-const FORECAST_OPTIONS: SelectOption[] = [
-  { value: 'now', label: 'Now' },
-  { value: '1h', label: '+1 hour' },
-  { value: '8h', label: '+8 hours' },
-  { value: '24h', label: '+24 hours' },
-  { value: '3d', label: '+3 days' },
-  { value: '7d', label: '+7 days' },
+const FORECAST_OPTIONS: (SelectOption & { hours: number })[] = [
+  { value: 'now', label: 'Now', hours: 0 },
+  { value: '1h', label: '+1 hour', hours: 1 },
+  { value: '8h', label: '+8 hours', hours: 8 },
+  { value: '24h', label: '+24 hours', hours: 24 },
+  { value: '3d', label: '+3 days', hours: 72 },
+  { value: '7d', label: '+7 days', hours: 168 },
 ];
-
-const FORECAST_HOUR_MAP: Record<string, number> = {
-  now: 0,
-  '1h': 1,
-  '8h': 8,
-  '24h': 24,
-  '3d': 72,
-  '7d': 168,
-};
 
 const toVariableOption = (
   variables: Awaited<ReturnType<typeof fetchEnvironmentVariables>>,
@@ -102,6 +94,7 @@ const toVariableOption = (
     group: e.group ?? null,
     groupLabel: e.groupLabel ?? null,
     version: e.version ?? null,
+    forecastHours: e.forecastHours,
   }));
 
 // Parses ?slice=<json> — a JSON-encoded MapChainExtra[] (see
@@ -195,7 +188,6 @@ export default function Maps() {
   const responsive = useResponsive();
 
   const dataSources = useDataSources();
-  const pathname = usePathname();
 
   const [variables, setVariables] =
     useState<EnvironmentVariableOption[]>(FALLBACK_VARIABLES);
@@ -223,8 +215,15 @@ export default function Maps() {
   const isCategorical = isVariableCategorical(selectedVariableMeta);
 
   const [selectedForecast, setSelectedForecast] = useState('now');
-  const selectedForecastH = FORECAST_HOUR_MAP[selectedForecast] ?? 0;
-  const forecastH = isRecentWeather ? selectedForecastH : 0;
+  // Only what the backend has maps for; without any there is nothing to pick.
+  const forecastOptions = isRecentWeather
+    ? FORECAST_OPTIONS.filter(
+        ({ hours }) =>
+          hours === 0 || selectedVariableMeta?.forecastHours?.includes(hours),
+      )
+    : [];
+  const forecastH =
+    forecastOptions.find(({ value }) => value === selectedForecast)?.hours ?? 0;
 
   // The map's live class/range selection + filter chain, surfaced from
   // VariableHeatmapMap for the header "Selected range:" / "And filtering…"
@@ -253,7 +252,7 @@ export default function Maps() {
       try {
         const fetched = await fetchEnvironmentVariables({
           units,
-          forecastH: selectedForecastH,
+          forecastH,
         });
         if (cancelled || !fetched.length) return;
         const mapped = toVariableOption(fetched);
@@ -265,62 +264,11 @@ export default function Maps() {
     return () => {
       cancelled = true;
     };
-  }, [units, selectedForecastH]);
+  }, [units, forecastH]);
 
-  // Mirrors the current variable into the URL's query string (state -> URL
-  // only), same one-directional replaceState approach as the species page.
-  useEffect(() => {
-    if (Platform.OS !== 'web' || typeof window === 'undefined') {
-      return;
-    }
-    const params = new URLSearchParams(window.location.search);
-    if (selectedVariable) {
-      params.set('variable', selectedVariable);
-    } else {
-      params.delete('variable');
-    }
-    const query = params.toString();
-    const nextUrl = `${pathname}${query ? `?${query}` : ''}${window.location.hash}`;
-    const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-    if (nextUrl !== currentUrl) {
-      window.history.replaceState(null, '', nextUrl);
-    }
-  }, [pathname, selectedVariable]);
-
-  // Same idea for the slice/chain, debounced — a slice can be actively
-  // dragged or built up across several quick clicks, so write the URL once
-  // the selection settles rather than on every intermediate tick.
-  const sliceUrlSyncTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(
-    null,
-  );
-  useEffect(() => {
-    if (Platform.OS !== 'web' || typeof window === 'undefined') {
-      return;
-    }
-    if (sliceUrlSyncTimeoutRef.current) {
-      clearTimeout(sliceUrlSyncTimeoutRef.current);
-    }
-    const encodedChain = encodeMapChainParam(chains.fullChain);
-    sliceUrlSyncTimeoutRef.current = setTimeout(() => {
-      const params = new URLSearchParams(window.location.search);
-      if (encodedChain) {
-        params.set('slice', encodedChain);
-      } else {
-        params.delete('slice');
-      }
-      const query = params.toString();
-      const nextUrl = `${pathname}${query ? `?${query}` : ''}${window.location.hash}`;
-      const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-      if (nextUrl !== currentUrl) {
-        window.history.replaceState(null, '', nextUrl);
-      }
-    }, 600);
-    return () => {
-      if (sliceUrlSyncTimeoutRef.current) {
-        clearTimeout(sliceUrlSyncTimeoutRef.current);
-      }
-    };
-  }, [pathname, chains.fullChain]);
+  // Mirrors the current selections into the URL, same as the species page.
+  useUrlQuerySync({ variable: selectedVariable });
+  useUrlQuerySync({ slice: encodeMapChainParam(chains.fullChain) }, 600);
 
   // Selected-range text shown above the map pane (same spot the species
   // page's density charts show "Selected range: …" via VariableSelectorHeader).
@@ -426,8 +374,10 @@ export default function Maps() {
               headingText={selectedVariableMeta?.label ?? 'Variable'}
               metaText={mapMetaText}
               chainDescription={mapChainDescription}
-              forecastOptions={isRecentWeather ? FORECAST_OPTIONS : undefined}
-              selectedForecast={selectedForecast}
+              forecastOptions={
+                forecastOptions.length > 1 ? forecastOptions : undefined
+              }
+              selectedForecast={forecastH > 0 ? selectedForecast : 'now'}
               onForecastChange={setSelectedForecast}
             />
 

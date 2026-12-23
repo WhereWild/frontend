@@ -8,12 +8,12 @@ import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import Svg, { Defs, LinearGradient, Line, Rect, Stop } from 'react-native-svg';
 import { ThemedText } from '@/components/text/ThemedText';
-import { COLORMAPS } from './variableColors';
+import { COLORMAPS, DEFAULT_COLORMAP } from './variableColors';
 import type { LegendRange } from './legendRangeSelection';
 import { useLinearLegendDragSelection } from './useLinearLegendDragSelection';
 
 const BAR_WIDTH = 12;
-const DEFAULT_SVG_STOPS = COLORMAPS.viridis.barSvgStops;
+const DEFAULT_SVG_STOPS = COLORMAPS[DEFAULT_COLORMAP].barSvgStops;
 /** Dims everything outside the union of the drag-selected sub-ranges, so
  * the selected slices of the gradient read as "still active" against the
  * rest. */

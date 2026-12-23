@@ -46,7 +46,7 @@ export type CategorySampleOptions = {
  * backend's _parse_extra_variable_filters expects — a JSON array of
  * {variable, min, max}, {variable, ranges}, {variable, classValue}, or
  * {variable, classValues} entries. */
-function serializeExtraFilters(
+export function serializeExtraFilters(
   extra?: ExtraVariableFilter[] | null,
 ): string | null {
   if (!extra || extra.length === 0) {

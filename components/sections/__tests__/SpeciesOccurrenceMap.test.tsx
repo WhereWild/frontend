@@ -221,9 +221,10 @@ describe('SpeciesOccurrenceMap', () => {
 
   it('still pushes the color-scale globals (isCircular etc.) via pointStylesUpdate when there are zero occurrences (e.g. maps.tsx, which has no markers at all)', async () => {
     Object.defineProperty(Platform, 'OS', { value: 'ios' });
+    const noOccurrences: [] = [];
     const { rerender } = render(
       <SpeciesOccurrenceMap
-        occurrences={[]}
+        occurrences={noOccurrences}
         showMarkers={false}
         preserveMapPosition
         heatmapTileUrl='https://tiles.example.test/{z}/{x}/{y}.png'
@@ -245,7 +246,7 @@ describe('SpeciesOccurrenceMap', () => {
     // markers to recolor.
     rerender(
       <SpeciesOccurrenceMap
-        occurrences={[]}
+        occurrences={noOccurrences}
         showMarkers={false}
         preserveMapPosition
         heatmapTileUrl='https://tiles.example.test/{z}/{x}/{y}.png'

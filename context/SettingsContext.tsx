@@ -174,7 +174,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   );
   const [basemapMode, setBasemapMode] = useAsyncStorageState<BasemapMode>(
     'settings.basemapMode',
-    'standard',
+    'satellite',
   );
   const [standardBasemapTheme, setStandardBasemapTheme] =
     useAsyncStorageState<StandardBasemapTheme>(

@@ -218,7 +218,7 @@ export const COLORMAP_ORDER: ColormapId[] = [
   'gray',
 ];
 
-export const DEFAULT_COLORMAP: ColormapId = 'viridis';
+export const DEFAULT_COLORMAP: ColormapId = 'magma';
 
 // 256-entry RGB LUTs, built lazily per colormap and cached — sampleColormap
 // below is called per legend swatch / per point-click, so this avoids

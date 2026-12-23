@@ -320,10 +320,11 @@ describe('Maps screen', () => {
   it('shows recent weather controls and updates the tile url for forecasts', async () => {
     mockFetchEnvironmentVariables.mockResolvedValueOnce([
       {
-        id: 'wind_speed_avg_24h',
+        id: 'wind_speed',
         name: 'Wind Speed',
         category: 'Recent Weather',
         valueType: 'continuous',
+        forecastHours: [1, 24],
       },
       {
         id: 'landcover',
@@ -375,6 +376,28 @@ describe('Maps screen', () => {
     expect(
       screen.getByTestId('species-occurrence-map-url').props.children,
     ).not.toContain('&forecast_h=');
+  });
+
+  it('offers no forecast when there are no forecast maps', async () => {
+    mockFetchEnvironmentVariables.mockResolvedValueOnce([
+      {
+        id: 'wind_speed',
+        name: 'Wind Speed',
+        category: 'Recent Weather',
+        valueType: 'continuous',
+        forecastHours: [],
+      },
+    ] as any);
+
+    render(<Maps />);
+
+    fireEvent.press(screen.getByTestId('select-recent-weather'));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId('selected-variable-category').props.children,
+      ).toBe('Recent Weather');
+    });
+    expect(screen.queryByText('Forecast offset')).toBeNull();
   });
 
   it('switches to circular colormap when a circular variable is selected', async () => {
