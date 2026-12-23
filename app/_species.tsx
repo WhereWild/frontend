@@ -1201,6 +1201,7 @@ export default function Species({
   const {
     autoAdaptEnabled,
     toggleAutoAdapt,
+    isRangePending,
     handleBoundsChange: handleAutoAdaptBoundsChange,
     renderRange: autoAdaptRenderRange,
     effectiveRenderMin,
@@ -1654,6 +1655,8 @@ export default function Species({
                 style={{ position: 'relative' }}
               >
                 <SpeciesOccurrenceMap
+                  pending={isRangePending || variableDataLoading}
+                  pendingFlag={tiled.pendingFlag}
                   preserveMapPosition
                   onFullscreenToggle={() =>
                     toggleFullscreenElement(

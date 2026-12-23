@@ -95,6 +95,7 @@ export class OccurrenceTileLoader {
   /** Starts with the least; its counts tell how much more fits. */
   private detail = MIN_TILE_DETAIL;
   private moving = false;
+  private disposed = false;
   private viewChangedAt = 0;
   private snapshot = EMPTY_SNAPSHOT;
   /** Insertion order doubles as recency. */
@@ -108,9 +109,16 @@ export class OccurrenceTileLoader {
   constructor(
     private readonly onChange: (snapshot: OccurrenceTileSnapshot) => void,
     private readonly maxDots: number,
+    /** Told whether anything is still to be loaded or shown. */
+    private readonly onPendingChange: (pending: boolean) => void = () => {},
   ) {}
 
   update(query: OccurrenceTileQuery | null, view: TileCoord[]): void {
+    this.apply(query, view);
+    this.reportPending();
+  }
+
+  private apply(query: OccurrenceTileQuery | null, view: TileCoord[]): void {
     // The detail was chosen for other dots, or for tiles of another size.
     if (
       query?.datasetKey !== this.query?.datasetKey ||
@@ -149,6 +157,7 @@ export class OccurrenceTileLoader {
       this.loadView();
       this.adjustDetail();
       this.publish();
+      this.reportPending();
     }, VIEW_LOAD_INTERVAL_MS);
   }
 
@@ -162,6 +171,7 @@ export class OccurrenceTileLoader {
         this.settleTimer = null;
         this.moving = false;
         this.publish();
+        this.reportPending();
       }, SETTLE_MS);
     }
     this.update(this.query, view);
@@ -173,6 +183,8 @@ export class OccurrenceTileLoader {
     this.clearTimer('loadTimer');
     this.clearTimer('publishTimer');
     this.abortAllExcept(new Set());
+    this.reportPending();
+    this.disposed = true;
   }
 
   private key(tile: TileCoord, detail = this.detail): string {
@@ -221,6 +233,11 @@ export class OccurrenceTileLoader {
   }
 
   private async load(tile: TileCoord, detail = this.detail): Promise<void> {
+    await this.fetchTile(tile, detail);
+    this.reportPending();
+  }
+
+  private async fetchTile(tile: TileCoord, detail: number): Promise<void> {
     const { query } = this;
     const key = this.key(tile, detail);
     if (!query || this.inFlight.has(key)) return;
@@ -280,8 +297,17 @@ export class OccurrenceTileLoader {
         // First, so a view on its way to more detail doesn't flash sparse.
         this.adjustDetail();
         this.publish();
+        this.reportPending();
       }, PUBLISH_BATCH_MS);
     }
+  }
+
+  private reportPending(): void {
+    if (this.disposed) return;
+    this.onPendingChange(
+      this.inFlight.size > 0 ||
+        !!(this.loadTimer || this.publishTimer || this.settleTimer),
+    );
   }
 
   private publish(): void {

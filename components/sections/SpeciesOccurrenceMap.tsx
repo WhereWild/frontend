@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { MapLoadingIndicator } from '@/components/sections/speciesOccurrenceMap/MapLoadingIndicator';
+import type { Flag } from '@/utils/flag';
 import React from 'react';
 import {
   ActivityIndicator,
@@ -183,6 +185,10 @@ type SpeciesOccurrenceMapProps = {
   // don't do this kind of same-data-different-view swapping).
   refitOnOccurrencesChange?: unknown;
   loading?: boolean;
+  /** Something for the map is on its way: spins above the legend. */
+  pending?: boolean;
+  /** The same, for what changes while the map moves. */
+  pendingFlag?: Flag;
   error?: string | null;
   height?: DimensionValue;
   highlightedCatalogs?: (number | string)[];
@@ -349,6 +355,8 @@ export function SpeciesOccurrenceMap({
   occurrences,
   refitOnOccurrencesChange,
   loading = false,
+  pending = false,
+  pendingFlag,
   error = null,
   height,
   highlightedCatalogs = [],
@@ -1786,6 +1794,14 @@ export function SpeciesOccurrenceMap({
             }}
           />
         ) : null}
+        {loading || !html ? null : (
+          <MapLoadingIndicator
+            iframeRef={iframeRef}
+            pending={pending}
+            pendingFlag={pendingFlag}
+            besideZoomButtons={!globeView}
+          />
+        )}
         {loading || !html ? (
           <View
             style={[

@@ -19,6 +19,7 @@ import {
   visibleOccurrenceTiles,
   type OccurrenceViewport,
 } from '@/utils/occurrenceTiles';
+import { createFlag, type Flag } from '@/utils/flag';
 import React from 'react';
 
 /** Dots shown at once, including the margin around the screen. */
@@ -55,6 +56,8 @@ type UseOccurrenceTilesResult = {
   slicedCount: number | null;
   /** The selected phenology matches nothing under the other filters. */
   phenologyNoData: boolean;
+  /** Set while dots are on their way. Changing it doesn't re-render. */
+  pendingFlag: Flag;
   /** Call with every map movement. Doesn't re-render unless dots change. */
   onViewportChange: (viewport: OccurrenceViewport) => void;
 };
@@ -75,12 +78,14 @@ export function useOccurrenceTiles({
   const loaderRef = React.useRef<OccurrenceTileLoader | null>(null);
   const viewKeyRef = React.useRef('[]');
   const movingRef = React.useRef(false);
+  const [pendingFlag] = React.useState(createFlag);
 
   React.useEffect(() => {
     const loader = new OccurrenceTileLoader(
       // Interruptible, so rendering the page around the map can't stall a pan.
       (next) => React.startTransition(() => setSnapshot(next)),
       MAX_DOTS,
+      pendingFlag.set,
     );
     loaderRef.current = loader;
     return () => {
@@ -89,7 +94,7 @@ export function useOccurrenceTiles({
       // Another taxon's dots are no placeholder for this one's.
       setSnapshot(EMPTY_SNAPSHOT);
     };
-  }, [taxonId]);
+  }, [taxonId, pendingFlag]);
 
   // Order doesn't matter to the server, so don't let it look like a change.
   const latestSliceKey = JSON.stringify(
@@ -237,6 +242,7 @@ export function useOccurrenceTiles({
       phenology != null &&
       summary != null &&
       !summary.phenologyCounts[phenology],
+    pendingFlag,
     onViewportChange,
   };
 }

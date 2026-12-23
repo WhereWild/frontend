@@ -1227,6 +1227,27 @@ const PORTS_GEOJSON = {"type":"FeatureCollection","features":[{"type":"Feature",
       // manually below at bottomleft instead so the two never collide.
       attributionControl: false,
     });
+
+    // Tells the page whether tiles are still on their way.
+    var loadingTimer = null;
+    function reportLoading() {
+      if (loadingTimer) return;
+      loadingTimer = setInterval(function() {
+        var loading = false;
+        map.eachLayer(function(layer) {
+          if (layer instanceof L.GridLayer && layer.isLoading()) loading = true;
+        });
+        postToParent({ type: 'mapLoading', loading: loading });
+        if (loading) return;
+        clearInterval(loadingTimer);
+        loadingTimer = null;
+      }, 200);
+    }
+    map.on('layeradd', function(event) {
+      if (!(event.layer instanceof L.GridLayer)) return;
+      event.layer.off('loading', reportLoading).on('loading', reportLoading);
+      reportLoading();
+    });
     // Added in this order (attribution before scale) so that, once the
     // bottom-left corner is forced into a horizontal row below, the scale
     // bar renders to the right of attribution — the default vertical

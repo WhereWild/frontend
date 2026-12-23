@@ -504,6 +504,7 @@ export function UploadPreview({
   const {
     autoAdaptEnabled,
     toggleAutoAdapt,
+    isRangePending,
     handleBoundsChange: handleAutoAdaptBoundsChange,
     renderRange: autoAdaptRenderRange,
     effectiveRenderMin,
@@ -974,6 +975,7 @@ export function UploadPreview({
           </ThemedText>
           <View ref={mapContainerRef} style={styles.mapContainer}>
             <SpeciesOccurrenceMap
+              pending={isRangePending}
               preserveMapPosition
               occurrences={occurrencesForMap}
               refitOnOccurrencesChange={fetchedMapOccurrences}

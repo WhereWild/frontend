@@ -73,6 +73,23 @@ describe('OccurrenceTileLoader', () => {
     expect(ids()).toEqual(['a']);
   });
 
+  it('says it is pending until the dots are in place', async () => {
+    const states: boolean[] = [];
+    loader = new OccurrenceTileLoader(
+      () => {},
+      100,
+      (pending) => states.push(pending),
+    );
+    loader.update(query(), [WEST]);
+    expect(states[states.length - 1]).toBe(true);
+    await settle();
+    expect(states[states.length - 1]).toBe(false);
+    loader.setView([EAST]);
+    expect(states[states.length - 1]).toBe(true);
+    await settle();
+    expect(states[states.length - 1]).toBe(false);
+  });
+
   it('fetches only tiles it does not already have', async () => {
     loader.update(query(), [WEST]);
     await settle();

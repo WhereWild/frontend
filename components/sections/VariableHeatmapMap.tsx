@@ -310,6 +310,7 @@ export function VariableHeatmapMap({
   const {
     autoAdaptEnabled,
     toggleAutoAdapt,
+    isRangePending,
     handleBoundsChange,
     renderRange: autoAdaptRenderRange,
     effectiveRenderMin,
@@ -650,6 +651,7 @@ export function VariableHeatmapMap({
   return (
     <View ref={mapContainerRef} style={styles.mapContainer}>
       <SpeciesOccurrenceMap
+        pending={isRangePending}
         occurrences={[]}
         loading={false}
         error={null}

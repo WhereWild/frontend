@@ -2515,6 +2515,20 @@ const PORTS_GEOJSON = {"type":"FeatureCollection","features":[{"type":"Feature",
       var se = tile(b.getSouth(), b.getEast());
       postToParent({ type: 'tilesChanged', z: z, x0: nw.x, y0: nw.y, x1: se.x, y1: se.y });
     }
+    // Tells the page whether tiles or dots are still on their way. Asks again
+    // until they aren't: not every load ends in an event of its own.
+    var loadingTimer = null;
+    map.on('dataloading', function() {
+      if (loadingTimer) return;
+      loadingTimer = setInterval(function() {
+        var loading = !map.areTilesLoaded();
+        postToParent({ type: 'mapLoading', loading: loading });
+        if (loading) return;
+        clearInterval(loadingTimer);
+        loadingTimer = null;
+      }, 200);
+    });
+
     map.on('moveend', postBounds);
     // Reported while moving too, so dots load ahead of the gesture's end.
     var lastMoveReport = 0;
