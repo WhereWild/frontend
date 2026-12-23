@@ -2471,9 +2471,36 @@ const PORTS_GEOJSON = {"type":"FeatureCollection","features":[{"type":"Feature",
       postToParent({ type: OPEN_EXTERNAL_URL_MESSAGE_TYPE, url: url });
     });
 
+    // [lng, lat] of a point in every tile on the screen and a margin around
+    // it, so panning reveals dots that are already there. The bounds of a globe
+    // are a box that can cover most of the world, including its far side.
+    function visiblePoints() {
+      var MARGIN = 0.1;
+      var SPACING_PX = 40;
+      var width = map.getContainer().clientWidth;
+      var height = map.getContainer().clientHeight;
+      var columns = Math.ceil(width * (1 + 2 * MARGIN) / SPACING_PX);
+      var rows = Math.ceil(height * (1 + 2 * MARGIN) / SPACING_PX);
+      var n = Math.pow(2, Math.max(0, Math.floor(map.getZoom())));
+      var points = new Map();
+      for (var i = 0; i <= columns; i++) {
+        for (var j = 0; j <= rows; j++) {
+          var x = width * (i / columns * (1 + 2 * MARGIN) - MARGIN);
+          var y = height * (j / rows * (1 + 2 * MARGIN) - MARGIN);
+          // Beside the globe, this is the nearest point on its edge.
+          var at = map.unproject([x, y]);
+          var latRad = Math.max(-85.0511, Math.min(85.0511, at.lat)) * Math.PI / 180;
+          var tileX = Math.floor((at.lng + 180) / 360 * n);
+          var tileY = Math.floor((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2 * n);
+          points.set(tileX + '/' + tileY, [at.lng, at.lat]);
+        }
+      }
+      return Array.from(points.values());
+    }
+
     function postMapBounds(moving) {
       var b = map.getBounds();
-      postToParent({ type: 'mapBounds', north: b.getNorth(), south: b.getSouth(), east: b.getEast(), west: b.getWest(), zoom: map.getZoom(), moving: moving });
+      postToParent({ type: 'mapBounds', north: b.getNorth(), south: b.getSouth(), east: b.getEast(), west: b.getWest(), zoom: map.getZoom(), points: visiblePoints(), moving: moving });
     }
 
     function postBounds() {

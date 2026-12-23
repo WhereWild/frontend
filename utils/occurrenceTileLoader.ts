@@ -10,7 +10,7 @@ import {
   type TileCoord,
 } from './occurrenceTiles';
 
-const MAX_CACHED_TILES = 128;
+const MAX_CACHED_TILES = 256;
 /** Limits how often a moving map starts new requests. */
 const VIEW_LOAD_INTERVAL_MS = 60;
 /** Groups tiles that land together into one map update. */

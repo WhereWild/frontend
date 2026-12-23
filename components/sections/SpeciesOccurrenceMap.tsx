@@ -125,7 +125,13 @@ export type MapBounds = {
   /** In MapLibre's convention (the world is 512 * 2^zoom px), on both renderers. */
   zoom?: number;
 };
-type MapBoundsMessage = { type: 'mapBounds'; moving?: boolean } & MapBounds;
+/** `points`: [longitude, latitude] of places on screen, from the globe only. */
+type MapMove = Required<MapBounds> & { points?: [number, number][] };
+type MapBoundsMessage = {
+  type: 'mapBounds';
+  moving?: boolean;
+  points?: MapMove['points'];
+} & MapBounds;
 
 function isMapBoundsMessage(msg: unknown): msg is MapBoundsMessage {
   if (!msg || typeof msg !== 'object') return false;
@@ -141,11 +147,11 @@ function isMapBoundsMessage(msg: unknown): msg is MapBoundsMessage {
 
 /** Calls onMapMove for every report, and onMapBounds once the map has settled. */
 function forwardMapBounds(
-  { north, south, east, west, zoom, moving }: MapBoundsMessage,
+  { north, south, east, west, zoom, points, moving }: MapBoundsMessage,
   onMapBounds?: (bounds: MapBounds) => void,
-  onMapMove?: (bounds: Required<MapBounds>) => void,
+  onMapMove?: (move: MapMove) => void,
 ) {
-  if (zoom != null) onMapMove?.({ north, south, east, west, zoom });
+  if (zoom != null) onMapMove?.({ north, south, east, west, zoom, points });
   if (!moving) onMapBounds?.({ north, south, east, west, zoom });
 }
 
@@ -217,7 +223,7 @@ type SpeciesOccurrenceMapProps = {
   variableDataLoading?: boolean;
   onMapBounds?: (bounds: MapBounds) => void;
   /** Like onMapBounds, but also called repeatedly while the map is moving. */
-  onMapMove?: (bounds: Required<MapBounds>) => void;
+  onMapMove?: (move: MapMove) => void;
   disableObservationQuery?: boolean;
   varUnits?: string | null;
   gradientStops?: [number, number, number][] | null;
