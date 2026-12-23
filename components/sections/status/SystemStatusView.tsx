@@ -288,7 +288,7 @@ function PipelineCard({ data }: { data: PipelineStatusData | null }) {
 
   if (!data) {
     return (
-      <StatusCard title='Pipeline'>
+      <StatusCard title='GBIF Data Refresh'>
         <StatusIndicator kind='idle' label='No data' />
       </StatusCard>
     );
@@ -307,7 +307,7 @@ function PipelineCard({ data }: { data: PipelineStatusData | null }) {
           : data.status;
 
   return (
-    <StatusCard title='Pipeline'>
+    <StatusCard title='GBIF Data Refresh'>
       <StatusIndicator kind={kind} label={statusLabel} />
       {data.stage ? (
         <ThemedText
