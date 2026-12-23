@@ -1155,6 +1155,7 @@ const ENABLE_OFFLINE_FALLBACK = __ENABLE_OFFLINE_FALLBACK__;
       var bdr  = palette.surfaceBorder;
       var css  = [
         '.leaflet-container a,.leaflet-container a:visited{color:' + link + ' !important}',
+        '.leaflet-popup-content{font-family:Inter_400Regular,"Helvetica Neue",Arial,Helvetica,sans-serif}',
         '.leaflet-popup-content-wrapper,.leaflet-popup-tip{background:' + bg + ';color:' + text + ';box-shadow:0 2px 8px rgba(0,0,0,0.25)}',
         '.leaflet-container a.leaflet-popup-close-button{color:' + text + ' !important}',
         '.leaflet-bar a,.leaflet-bar a:hover{background:' + bg + ';color:' + text + ' !important;border-bottom-color:' + bdr + '}',
@@ -1209,6 +1210,28 @@ const ENABLE_OFFLINE_FALLBACK = __ENABLE_OFFLINE_FALLBACK__;
       // colormap-picker overlay the consuming page renders there — added
       // manually below at bottomleft instead so the two never collide.
       attributionControl: false,
+    });
+
+    // Tells the page whether tiles are still on their way.
+    var loadingTimer = null;
+    function reportLoading() {
+      if (loadingTimer) return;
+      postToParent({ type: 'mapLoading', loading: true });
+      loadingTimer = setInterval(function() {
+        var loading = false;
+        map.eachLayer(function(layer) {
+          if (layer instanceof L.GridLayer && layer.isLoading()) loading = true;
+        });
+        if (loading) return;
+        postToParent({ type: 'mapLoading', loading: false });
+        clearInterval(loadingTimer);
+        loadingTimer = null;
+      }, 100);
+    }
+    map.on('layeradd', function(event) {
+      if (!(event.layer instanceof L.GridLayer)) return;
+      event.layer.off('loading', reportLoading).on('loading', reportLoading);
+      reportLoading();
     });
     // Added in this order (attribution before scale) so that, once the
     // bottom-left corner is forced into a horizontal row below, the scale
@@ -2000,13 +2023,19 @@ const ENABLE_OFFLINE_FALLBACK = __ENABLE_OFFLINE_FALLBACK__;
       return img + attributionLine + licenseLine;
     }
 
-    function buildObservationPopupContent(catalogHref, catalogLabel, varValue, varColor, varLabel, varShape, mediaUrl, mediaAttribution, mediaLicense, mediaLicenseUrl) {
+    // Styled like the name on ObservationCard. Pre-escaped by
+    // preparePointsForMapHtml.
+    function buildSpeciesNameHtml(speciesName) {
+      return speciesName ? '<div style="font-style:italic;font-size:14px;max-width:200px">' + speciesName + '</div>' : '';
+    }
+
+    function buildObservationPopupContent(speciesName, catalogHref, catalogLabel, varValue, varColor, varLabel, varShape, mediaUrl, mediaAttribution, mediaLicense, mediaLicenseUrl) {
       var inatHtml = catalogLabel
         ? (LINK_OBSERVATIONS && catalogHref
             ? '<a href="https://www.inaturalist.org/observations/' + catalogHref + '" target="_blank" rel="noopener noreferrer" data-open-external-url="true">Observation #' + catalogLabel + '</a>'
             : '<span>Observation #' + catalogLabel + '</span>')
         : '';
-      return inatHtml + buildObservationValueHtml(varValue, varColor, varLabel, varShape) + buildObservationMediaHtml(mediaUrl, mediaAttribution, mediaLicense, mediaLicenseUrl);
+      return buildSpeciesNameHtml(speciesName) + inatHtml + buildObservationValueHtml(varValue, varColor, varLabel, varShape) + buildObservationMediaHtml(mediaUrl, mediaAttribution, mediaLicense, mediaLicenseUrl);
     }
 
     function sendPinMessage(catalogNumber, latitude, longitude) {
@@ -2538,7 +2567,7 @@ const ENABLE_OFFLINE_FALLBACK = __ENABLE_OFFLINE_FALLBACK__;
           ? createShapeMarker([latitude, alignedLongitude], matchingEntry.varShape, pinnedObsStyle)
           : L.circleMarker([latitude, alignedLongitude], pinnedObsStyle);
         var selectedPopupContent = buildObservationPopupContent(
-          matchingEntry.catalogHref, matchingEntry.catalogLabel,
+          matchingEntry.popupSpeciesName, matchingEntry.catalogHref, matchingEntry.catalogLabel,
           matchingEntry.varValue, matchingEntry.varColor, matchingEntry.varLabel, matchingEntry.varShape,
           matchingEntry.popupMediaUrl, matchingEntry.popupMediaAttribution, matchingEntry.popupMediaLicense, matchingEntry.popupMediaLicenseUrl
         );
@@ -2553,11 +2582,11 @@ const ENABLE_OFFLINE_FALLBACK = __ENABLE_OFFLINE_FALLBACK__;
         if (selectedPopupContent) {
           selectedCatalogDirectMarker.openPopup();
         } else if (POINT_QUERY_URL && !DISABLE_OBSERVATION_QUERY) {
-          var selInatHtml = matchingEntry.catalogLabel
+          var selInatHtml = buildSpeciesNameHtml(matchingEntry.popupSpeciesName) + (matchingEntry.catalogLabel
             ? (LINK_OBSERVATIONS && matchingEntry.catalogHref
                 ? '<a href="https://www.inaturalist.org/observations/' + matchingEntry.catalogHref + '" target="_blank" rel="noopener noreferrer" data-open-external-url="true">Observation #' + matchingEntry.catalogLabel + '</a>'
                 : '<span>Observation #' + matchingEntry.catalogLabel + '</span>')
-            : '';
+            : '');
           fetchAndShowPointValue(selectedCatalogDirectMarker, selInatHtml, latitude, matchingEntry.longitude, matchingEntry.popupMediaUrl, matchingEntry.popupMediaAttribution, matchingEntry.popupMediaLicense, matchingEntry.popupMediaLicenseUrl);
         }
         attachPopupUnpinOnClose(selectedCatalogDirectMarker.getPopup(), point.catalogNumber, latitude, matchingEntry.longitude);
@@ -2642,14 +2671,14 @@ const ENABLE_OFFLINE_FALLBACK = __ENABLE_OFFLINE_FALLBACK__;
     // Not gated on there being any points yet: they can arrive later through
     // pointsUpdate, which needs these handlers to exist.
     if (SHOW_MARKERS) {
-      function buildObservationPopup(catalogNumber, catalogHref, catalogLabel, latitude, longitude, mediaUrl, mediaAttribution, mediaLicense, mediaLicenseUrl) {
+      function buildObservationPopup(speciesName, catalogNumber, catalogHref, catalogLabel, latitude, longitude, mediaUrl, mediaAttribution, mediaLicense, mediaLicenseUrl) {
         if (!catalogLabel) {
           return '';
         }
         var inatHtml = (LINK_OBSERVATIONS && catalogHref)
           ? '<a href="https://www.inaturalist.org/observations/' + catalogHref + '" target="_blank" rel="noopener noreferrer" data-open-external-url="true">Observation #' + catalogLabel + '</a>'
           : '<span>Observation #' + catalogLabel + '</span>';
-        return inatHtml + buildObservationMediaHtml(mediaUrl, mediaAttribution, mediaLicense, mediaLicenseUrl);
+        return buildSpeciesNameHtml(speciesName) + inatHtml + buildObservationMediaHtml(mediaUrl, mediaAttribution, mediaLicense, mediaLicenseUrl);
       }
 
       function fetchAndShowPointValue(marker, inatHtml, latitude, longitude, mediaUrl, mediaAttribution, mediaLicense, mediaLicenseUrl) {
@@ -2723,9 +2752,9 @@ const ENABLE_OFFLINE_FALLBACK = __ENABLE_OFFLINE_FALLBACK__;
       // next time this popup opens, even for a marker created long before
       // the switch.
       function bindObservationMarkerEvents(marker, catalogValue, catalogHref, catalogLabel, latitude, longitude, varData) {
-        var inatHtml = (LINK_OBSERVATIONS && catalogLabel && catalogHref)
+        var inatHtml = buildSpeciesNameHtml(varData.popupSpeciesName) + ((LINK_OBSERVATIONS && catalogLabel && catalogHref)
           ? '<a href="https://www.inaturalist.org/observations/' + catalogHref + '" target="_blank" rel="noopener noreferrer" data-open-external-url="true">Observation #' + catalogLabel + '</a>'
-          : '';
+          : '');
         marker.on('click', function(e) {
           L.DomEvent.stopPropagation(e);
           if (ALLOW_PIN_OBSERVATIONS && catalogValue) {
@@ -2733,7 +2762,7 @@ const ENABLE_OFFLINE_FALLBACK = __ENABLE_OFFLINE_FALLBACK__;
           }
           if (varData.varValue != null) {
             postToParent({ type: 'pointValue', value: varData.varValue });
-            var content = buildObservationPopupContent(catalogHref, catalogLabel, varData.varValue, varData.varColor, varData.varLabel, varData.varShape, varData.popupMediaUrl, varData.popupMediaAttribution, varData.popupMediaLicense, varData.popupMediaLicenseUrl);
+            var content = buildObservationPopupContent(varData.popupSpeciesName, catalogHref, catalogLabel, varData.varValue, varData.varColor, varData.varLabel, varData.varShape, varData.popupMediaUrl, varData.popupMediaAttribution, varData.popupMediaLicense, varData.popupMediaLicenseUrl);
             var popup = marker.getPopup();
             if (!popup) {
               marker.bindPopup(content);
@@ -2798,6 +2827,7 @@ const ENABLE_OFFLINE_FALLBACK = __ENABLE_OFFLINE_FALLBACK__;
           catalogValue: pt.popupCatalogValue ?? '',
           catalogHref: pt.popupCatalogHref ?? '',
           catalogLabel: pt.popupCatalogLabel ?? '',
+          popupSpeciesName: pt.popupSpeciesName ?? null,
           popupMediaUrl: pt.popupMediaUrl ?? null,
           popupMediaAttribution: pt.popupMediaAttribution ?? null,
           popupMediaLicense: pt.popupMediaLicense ?? null,
@@ -2809,7 +2839,7 @@ const ENABLE_OFFLINE_FALLBACK = __ENABLE_OFFLINE_FALLBACK__;
         entry.popupHtml = entry.catalogLabel
           ? function() {
               return buildObservationPopup(
-                entry.catalogValue, entry.catalogHref, entry.catalogLabel, latitude, longitude,
+                entry.popupSpeciesName, entry.catalogValue, entry.catalogHref, entry.catalogLabel, latitude, longitude,
                 entry.popupMediaUrl, entry.popupMediaAttribution, entry.popupMediaLicense, entry.popupMediaLicenseUrl,
               );
             }

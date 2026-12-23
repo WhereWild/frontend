@@ -25,7 +25,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.0/dist/maplibre-gl.css" />
   <style>
     html, body, #map { height: 100%; width: 100%; margin: 0; padding: 0; background: #000; }
-    .maplibregl-popup-content { font: 12px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    .maplibregl-popup-content { font: 12px/1.4 Inter_400Regular, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
   </style>
 </head>
 
@@ -319,6 +319,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
           }),
         });
       }, 100);
+      reportLoading();
     }
 
     function patchOccurrencePoints(added, removed) {
@@ -347,6 +348,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
       return null;
     }
 
+    var lastPointKey = 0;
     function buildOccurrenceFeature(pt) {
       var color = resolveMarkerColor(pt);
       var isNodata = !color && isVariableColorMode();
@@ -360,28 +362,20 @@ SPDX-License-Identifier: AGPL-3.0-or-later
       // on that instead of a small rasterized sprite (which looked visibly
       // rough/"deformed" by comparison).
       var iconKey = hasShape ? ensureShapeIcon(pt.varShape, displayColor, displayStroke) : null;
+      pt.key = pt.key || (lastPointKey += 1);
       return {
         type: 'Feature',
         geometry: { type: 'Point', coordinates: [pt.longitude, pt.latitude] },
+        // Only what drawing needs: MapLibre copies all of this for every dot
+        // on each update. Popups look the rest up by key.
         properties: {
+          key: pt.key,
           catalog: pt.popupCatalogValue || '',
-          catalogHref: pt.popupCatalogHref || '',
-          catalogLabel: pt.popupCatalogLabel || '',
-          varValue: pt.varValue != null ? pt.varValue : null,
-          // Kept separate from markerColor/iconKey (below): rawVarColor/
-          // varLabel are the precomputed-server-side categorical values,
-          // used to decide/populate the popup content, not for styling.
-          rawVarColor: pt.varColor || null,
-          varLabel: pt.varLabel || null,
           hasShape: hasShape,
           iconKey: iconKey,
           markerColor: displayColor,
           markerStroke: displayStroke,
           isNodata: isNodata,
-          mediaUrl: pt.popupMediaUrl || '',
-          mediaAttribution: pt.popupMediaAttribution || '',
-          mediaLicense: pt.popupMediaLicense || '',
-          mediaLicenseUrl: pt.popupMediaLicenseUrl || '',
         },
       };
     }
@@ -405,6 +399,12 @@ SPDX-License-Identifier: AGPL-3.0-or-later
         return '<div style="display:flex;align-items:center;font-size:12px;margin-top:4px">' + dot + (labelText ? '<span>' + labelText + '</span>' : '') + '</div>';
       }
       return formatPointValueHtml(pt.varValue, VAR_UNITS);
+    }
+
+    // Styled like the name on ObservationCard. Pre-escaped by
+    // preparePointsForMapHtml.
+    function buildSpeciesNameHtml(speciesName) {
+      return speciesName ? '<div style="font-style:italic;font-size:14px;max-width:200px">' + speciesName + '</div>' : '';
     }
 
     // Mirrors Leaflet's buildObservationMediaHtml — mediaAttribution/
@@ -506,7 +506,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
         return;
       }
 
-      var html = '';
+      var html = buildSpeciesNameHtml(matchingPt.popupSpeciesName);
       if (LINK_OBSERVATIONS && matchingPt.popupCatalogHref && matchingPt.popupCatalogLabel) {
         html += '<a href="https://www.inaturalist.org/observations/' + matchingPt.popupCatalogHref + '" target="_blank" rel="noopener noreferrer" data-open-external-url="true">Observation #' + matchingPt.popupCatalogLabel + '</a>';
       } else if (matchingPt.popupCatalogLabel) {
@@ -1856,26 +1856,27 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
         function handleOccurrenceMarkerClick(e) {
           var feature = e.features && e.features[0];
-          if (!feature) return;
+          var pt = feature && OCCURRENCE_POINTS.find(function(p) { return p.key === feature.properties.key; });
+          if (!pt) return;
           // Without this, the generic map-level click handler below (used
           // for empty-map point queries) also fires for this same click —
           // MapLibre doesn't stop propagation to it automatically the way
           // Leaflet does for marker clicks — producing a second, unwanted
           // "background point" popup right alongside the observation one.
           e.preventDefault();
-          var props = feature.properties;
-          var lngLat = feature.geometry.coordinates;
-          if (ALLOW_PIN_OBSERVATIONS && props.catalog) {
-            sendPinMessage(props.catalog, lngLat[1], lngLat[0]);
+          var catalog = pt.popupCatalogValue;
+          var lngLat = [pt.longitude, pt.latitude];
+          if (ALLOW_PIN_OBSERVATIONS && catalog) {
+            sendPinMessage(catalog, lngLat[1], lngLat[0]);
           }
-          var html = '';
-          if (LINK_OBSERVATIONS && props.catalogHref && props.catalogLabel) {
-            html += '<a href="https://www.inaturalist.org/observations/' + props.catalogHref + '" target="_blank" rel="noopener noreferrer" data-open-external-url="true">Observation #' + props.catalogLabel + '</a>';
-          } else if (props.catalogLabel) {
-            html += '<span>Observation #' + props.catalogLabel + '</span>';
+          var html = buildSpeciesNameHtml(pt.popupSpeciesName);
+          if (LINK_OBSERVATIONS && pt.popupCatalogHref && pt.popupCatalogLabel) {
+            html += '<a href="https://www.inaturalist.org/observations/' + pt.popupCatalogHref + '" target="_blank" rel="noopener noreferrer" data-open-external-url="true">Observation #' + pt.popupCatalogLabel + '</a>';
+          } else if (pt.popupCatalogLabel) {
+            html += '<span>Observation #' + pt.popupCatalogLabel + '</span>';
           }
-          if (props.varValue != null) {
-            postToParent({ type: 'pointValue', value: props.varValue });
+          if (pt.varValue != null) {
+            postToParent({ type: 'pointValue', value: pt.varValue });
           }
           // Always build the value html, not just when varValue is
           // non-null — buildMarkerValueHtml already renders "No data" for a
@@ -1884,15 +1885,11 @@ SPDX-License-Identifier: AGPL-3.0-or-later
           // same reason). Guarding this call on varValue != null skipped
           // that branch entirely, so a nodata marker's popup silently
           // omitted the "No data" line instead of showing it.
-          html += buildMarkerValueHtml({
-            varValue: props.varValue,
-            varColor: props.rawVarColor,
-            varLabel: props.varLabel,
-          });
+          html += buildMarkerValueHtml(pt);
           // Same fix as the background-click popup above: media doesn't
           // depend on catalogLabel (empty for an auto-generated catalog
           // number), so it must not be gated on it either.
-          html += buildObservationMediaHtml(props.mediaUrl, props.mediaAttribution, props.mediaLicense, props.mediaLicenseUrl);
+          html += buildObservationMediaHtml(pt.popupMediaUrl, pt.popupMediaAttribution, pt.popupMediaLicense, pt.popupMediaLicenseUrl);
           // Tracked into selectedPointPopup (not a local var) so the
           // sendPinMessage round-trip above — which lands back here shortly
           // as an applySelectedPoint(point) call for this same observation
@@ -1902,8 +1899,8 @@ SPDX-License-Identifier: AGPL-3.0-or-later
           // one was on top, leaving the other looking like the popup
           // "didn't go away").
           selectedPointPopup = new maplibregl.Popup({ closeButton: true }).setLngLat(lngLat).setHTML(html || '&nbsp;').addTo(map);
-          if (ALLOW_PIN_OBSERVATIONS && props.catalog) {
-            attachPopupUnpinOnClose(selectedPointPopup, props.catalog, lngLat[1], lngLat[0]);
+          if (ALLOW_PIN_OBSERVATIONS && catalog) {
+            attachPopupUnpinOnClose(selectedPointPopup, catalog, lngLat[1], lngLat[0]);
           }
         }
 
@@ -2080,9 +2077,38 @@ SPDX-License-Identifier: AGPL-3.0-or-later
       postToParent({ type: OPEN_EXTERNAL_URL_MESSAGE_TYPE, url: url });
     });
 
+    // [lng, lat] of a point in every tile on the screen and a margin around
+    // it, so panning reveals dots that are already there. The bounds of a globe
+    // are a box that can cover most of the world, including its far side.
+    function visiblePoints() {
+      var MARGIN = 0.1;
+      var SPACING_PX = 40;
+      var width = map.getContainer().clientWidth;
+      var height = map.getContainer().clientHeight;
+      var columns = Math.ceil(width * (1 + 2 * MARGIN) / SPACING_PX);
+      var rows = Math.ceil(height * (1 + 2 * MARGIN) / SPACING_PX);
+      var n = Math.pow(2, Math.max(0, Math.floor(map.getZoom())));
+      var points = new Map();
+      for (var i = 0; i <= columns; i++) {
+        for (var j = 0; j <= rows; j++) {
+          var x = width * (i / columns * (1 + 2 * MARGIN) - MARGIN);
+          var y = height * (j / rows * (1 + 2 * MARGIN) - MARGIN);
+          // Beside the globe, this is the nearest point on its edge. Not
+          // map.unproject(): with terrain on, that reads a pixel back from the
+          // GPU for every point, which stalls the map.
+          var at = map.transform.screenPointToLocation(new maplibregl.Point(x, y));
+          var latRad = Math.max(-85.0511, Math.min(85.0511, at.lat)) * Math.PI / 180;
+          var tileX = Math.floor((at.lng + 180) / 360 * n);
+          var tileY = Math.floor((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2 * n);
+          points.set(tileX + '/' + tileY, [at.lng, at.lat]);
+        }
+      }
+      return Array.from(points.values());
+    }
+
     function postMapBounds(moving) {
       var b = map.getBounds();
-      postToParent({ type: 'mapBounds', north: b.getNorth(), south: b.getSouth(), east: b.getEast(), west: b.getWest(), zoom: map.getZoom(), moving: moving });
+      postToParent({ type: 'mapBounds', north: b.getNorth(), south: b.getSouth(), east: b.getEast(), west: b.getWest(), zoom: map.getZoom(), points: visiblePoints(), moving: moving });
     }
 
     function postBounds() {
@@ -2100,6 +2126,31 @@ SPDX-License-Identifier: AGPL-3.0-or-later
       var se = tile(b.getSouth(), b.getEast());
       postToParent({ type: 'tilesChanged', z: z, x0: nw.x, y0: nw.y, x1: se.x, y1: se.y });
     }
+    // Tells the page whether anything is still to be drawn. Asks again until it
+    // isn't: not every load ends in an event of its own.
+    var loadingTimer = null;
+    function isLoading() {
+      return !!occurrenceRedrawTimer
+        || !map.areTilesLoaded()
+        // Dots are first cut into tiles by a worker.
+        || (!!map.getSource('occurrences') && !map.isSourceLoaded('occurrences'));
+    }
+    function reportLoading() {
+      if (loadingTimer) return;
+      postToParent({ type: 'mapLoading', loading: true });
+      loadingTimer = setInterval(function() {
+        if (isLoading()) return;
+        clearInterval(loadingTimer);
+        loadingTimer = null;
+        // Loaded is not yet on screen: that takes one more frame.
+        map.once('render', function() {
+          if (!loadingTimer) postToParent({ type: 'mapLoading', loading: false });
+        });
+        map.triggerRepaint();
+      }, 100);
+    }
+    map.on('dataloading', reportLoading);
+
     map.on('moveend', postBounds);
     // Reported while moving too, so dots load ahead of the gesture's end.
     var lastMoveReport = 0;

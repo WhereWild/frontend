@@ -23,6 +23,7 @@ import type { SpeciesOverview } from '@/data/types';
 import { SpeciesDataSourceProvider } from '@/context/SpeciesDataSourceContext';
 import { useLayoutChrome } from '@/context/LayoutChromeContext';
 import { useAutoAdaptRange } from '@/hooks/useAutoAdaptRange';
+import { useVisibleDotRange } from '@/hooks/useVisibleDotRange';
 import { useResponsive } from '@/hooks/useResponsive';
 import { useSpeciesLocationFilters } from '@/hooks/species/useSpeciesLocationFilters';
 import { anchorScrollMarginStyle } from '@/utils/anchors';
@@ -495,15 +496,19 @@ export function UploadPreview({
   // VariableHeatmapMap's identical tileSource.kind === 'remote' guard) —
   // its legend already gets a real renderMin/renderMax from the variable
   // meta itself (see util/upload.py's parse_custom_layer_metadata).
-  const isAutoAdaptApplicable =
-    settings?.basemapMode === 'variable' &&
+  // That is for the basemap: the dots can adapt whichever basemap is shown.
+  const canDotsAutoAdapt =
     Boolean(selectedVariableMeta) &&
     !isVariableCategorical(selectedVariableMeta) &&
-    !isVariableCircular(selectedVariableMeta) &&
+    !isVariableCircular(selectedVariableMeta);
+  const isAutoAdaptApplicable =
+    settings?.basemapMode === 'variable' &&
+    canDotsAutoAdapt &&
     !localVariableRenderer;
   const {
     autoAdaptEnabled,
     toggleAutoAdapt,
+    isRangePending,
     handleBoundsChange: handleAutoAdaptBoundsChange,
     renderRange: autoAdaptRenderRange,
     effectiveRenderMin,
@@ -624,7 +629,7 @@ export function UploadPreview({
     return map.size > 0 ? map : null;
   }, [selectedVariableMeta]);
 
-  const { dotMin, dotMax } = React.useMemo(() => {
+  const fullRange = React.useMemo(() => {
     if (
       !observationValues ||
       !selectedVariableMeta ||
@@ -647,6 +652,15 @@ export function UploadPreview({
       ? { dotMin: mn, dotMax: mx }
       : { dotMin: null, dotMax: null };
   }, [observationValues, selectedVariableMeta]);
+  const visibleRange = useVisibleDotRange({
+    enabled: autoAdaptEnabled && canDotsAutoAdapt,
+    dots: occurrencesForMap,
+    values: observationValues,
+    bounds: mapBounds,
+    selected: highlightedCatalogs,
+  });
+  const dotMin = visibleRange?.min ?? fullRange.dotMin;
+  const dotMax = visibleRange?.max ?? fullRange.dotMax;
 
   const visibleCategoricalClasses = React.useMemo(() => {
     if (
@@ -974,6 +988,7 @@ export function UploadPreview({
           </ThemedText>
           <View ref={mapContainerRef} style={styles.mapContainer}>
             <SpeciesOccurrenceMap
+              pending={isRangePending}
               preserveMapPosition
               occurrences={occurrencesForMap}
               refitOnOccurrencesChange={fetchedMapOccurrences}
@@ -992,7 +1007,7 @@ export function UploadPreview({
               onMapBounds={setMapBounds}
               onBoundsChange={handleAutoAdaptBoundsChange}
               enableAutoAdaptToggle
-              autoAdaptApplicable={isAutoAdaptApplicable}
+              autoAdaptApplicable={canDotsAutoAdapt}
               autoAdaptEnabled={autoAdaptEnabled}
               onToggleAutoAdapt={toggleAutoAdapt}
               onPointValue={setPinnedPointValue}

@@ -65,7 +65,7 @@ describe('visibleOccurrenceTiles', () => {
       west: -170,
       zoom: 9,
     });
-    expect(tiles.length).toBeLessThanOrEqual(40);
+    expect(tiles.length).toBeLessThanOrEqual(64);
   });
 
   it('stops at the deepest zoom the server has', () => {
@@ -77,5 +77,44 @@ describe('visibleOccurrenceTiles', () => {
       zoom: 21,
     });
     expect(tile.z).toBe(MAX_OCCURRENCE_TILE_ZOOM);
+  });
+
+  describe('with the points a globe shows', () => {
+    const box = { north: 85, south: -85, east: 180, west: -180 };
+
+    it('leaves out what the box covers but the screen does not', () => {
+      const tiles = visibleOccurrenceTiles({
+        ...box,
+        zoom: 4.2,
+        points: [
+          [-110, 35],
+          [-100, 35],
+          [-80, 35],
+        ],
+      });
+      expect(tiles).toEqual([
+        { z: 4, x: 3, y: 6 },
+        { z: 4, x: 4, y: 6 },
+      ]);
+    });
+
+    it('lists the same tiles in the same order wherever the points are', () => {
+      const points: [number, number][] = [
+        [175, 10],
+        [-175, 10],
+        [190, -10],
+      ];
+      const tiles = visibleOccurrenceTiles({ ...box, zoom: 3, points });
+      expect(tiles).toHaveLength(3);
+      expect(
+        visibleOccurrenceTiles({ ...box, zoom: 3, points: points.reverse() }),
+      ).toEqual(tiles);
+    });
+
+    it('falls back to the box when no point is on the globe', () => {
+      expect(
+        visibleOccurrenceTiles({ ...box, zoom: 1, points: [] }),
+      ).toHaveLength(4);
+    });
   });
 });

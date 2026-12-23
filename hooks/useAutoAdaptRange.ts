@@ -62,6 +62,9 @@ export function useAutoAdaptRange({
   const [viewportBounds, setViewportBounds] =
     useState<ViewportTileRange | null>(null);
 
+  /** The range on the map is not yet that of what is on screen. */
+  const [isRangePending, setIsRangePending] = useState(false);
+
   const handleBoundsChange = useCallback(
     (bounds: ViewportTileRange) => setViewportBounds(bounds),
     [],
@@ -90,10 +93,12 @@ export function useAutoAdaptRange({
       return;
     }
     let cancelled = false;
+    setIsRangePending(true);
     const timer = setTimeout(() => {
       if (localRangeReader) {
         const range = localRangeReader(viewportBounds);
         if (!cancelled && range) setAutoRange(range);
+        setIsRangePending(false);
         return;
       }
       const params = new URLSearchParams({
@@ -120,11 +125,15 @@ export function useAutoAdaptRange({
         .catch(() => {
           // Transient failure — keep whatever range was last known rather
           // than blanking/reverting the legend for one bad request.
+        })
+        .finally(() => {
+          if (!cancelled) setIsRangePending(false);
         });
     }, 400);
     return () => {
       cancelled = true;
       clearTimeout(timer);
+      setIsRangePending(false);
     };
   }, [
     autoAdaptEnabled,
@@ -157,6 +166,7 @@ export function useAutoAdaptRange({
   return {
     autoAdaptEnabled,
     toggleAutoAdapt,
+    isRangePending,
     handleBoundsChange,
     renderRange,
     effectiveRenderMin,

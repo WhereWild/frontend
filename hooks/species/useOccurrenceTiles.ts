@@ -19,12 +19,11 @@ import {
   visibleOccurrenceTiles,
   type OccurrenceViewport,
 } from '@/utils/occurrenceTiles';
+import { createFlag, type Flag } from '@/utils/flag';
 import React from 'react';
-import { Platform } from 'react-native';
 
-/** Dots loaded at once, including the margin around the screen. The phone map
- * draws each one in JavaScript; the web map has the GPU do it. */
-const MAX_DOTS = Platform.OS === 'web' ? 20_000 : 6_000;
+/** Dots shown at once, including the margin around the screen. */
+const MAX_DOTS = 50_000;
 
 /** Dragging a slice changes it every frame; wait for a pause. */
 const SLICE_DEBOUNCE_MS = 150;
@@ -57,6 +56,8 @@ type UseOccurrenceTilesResult = {
   slicedCount: number | null;
   /** The selected phenology matches nothing under the other filters. */
   phenologyNoData: boolean;
+  /** Set while dots are on their way. Changing it doesn't re-render. */
+  pendingFlag: Flag;
   /** Call with every map movement. Doesn't re-render unless dots change. */
   onViewportChange: (viewport: OccurrenceViewport) => void;
 };
@@ -76,21 +77,47 @@ export function useOccurrenceTiles({
   const [snapshot, setSnapshot] = React.useState(EMPTY_SNAPSHOT);
   const loaderRef = React.useRef<OccurrenceTileLoader | null>(null);
   const viewKeyRef = React.useRef('[]');
+  const movingRef = React.useRef(false);
+  const [pendingFlag] = React.useState(createFlag);
+  const loaderPendingRef = React.useRef(false);
+  const latestSnapshotRef = React.useRef(EMPTY_SNAPSHOT);
+  const renderedSnapshotRef = React.useRef(EMPTY_SNAPSHOT);
+  const updatePending = React.useCallback(() => {
+    pendingFlag.set(
+      loaderPendingRef.current ||
+        latestSnapshotRef.current !== renderedSnapshotRef.current,
+    );
+  }, [pendingFlag]);
 
   React.useEffect(() => {
     const loader = new OccurrenceTileLoader(
-      // Interruptible, so rendering the page around the map can't stall a pan.
-      (next) => React.startTransition(() => setSnapshot(next)),
+      (next) => {
+        latestSnapshotRef.current = next;
+        updatePending();
+        // Interruptible, so rendering the page around the map can't stall a pan.
+        React.startTransition(() => setSnapshot(next));
+      },
       MAX_DOTS,
+      (pending) => {
+        loaderPendingRef.current = pending;
+        updatePending();
+      },
     );
     loaderRef.current = loader;
     return () => {
       loader.dispose();
       loaderRef.current = null;
       // Another taxon's dots are no placeholder for this one's.
+      latestSnapshotRef.current = EMPTY_SNAPSHOT;
       setSnapshot(EMPTY_SNAPSHOT);
     };
-  }, [taxonId]);
+  }, [taxonId, updatePending]);
+
+  // Runs after the map's own effect has sent it the dots.
+  React.useEffect(() => {
+    renderedSnapshotRef.current = snapshot;
+    updatePending();
+  }, [snapshot, updatePending]);
 
   // Order doesn't matter to the server, so don't let it look like a change.
   const latestSliceKey = JSON.stringify(
@@ -157,10 +184,12 @@ export function useOccurrenceTiles({
   const onViewportChange = React.useCallback((viewport: OccurrenceViewport) => {
     const tiles = visibleOccurrenceTiles(viewport);
     const viewKey = JSON.stringify(tiles);
+    const moving = !!viewport.moving;
     // Most movements don't change which tiles are needed.
-    if (viewKey === viewKeyRef.current) return;
+    if (viewKey === viewKeyRef.current && moving === movingRef.current) return;
     viewKeyRef.current = viewKey;
-    loaderRef.current?.setView(tiles);
+    movingRef.current = moving;
+    loaderRef.current?.setView(tiles, moving);
   }, []);
 
   // Deliberately ignores the phenology filter: the dropdown has to keep
@@ -236,6 +265,7 @@ export function useOccurrenceTiles({
       phenology != null &&
       summary != null &&
       !summary.phenologyCounts[phenology],
+    pendingFlag,
     onViewportChange,
   };
 }

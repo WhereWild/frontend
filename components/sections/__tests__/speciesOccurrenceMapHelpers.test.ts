@@ -1890,6 +1890,15 @@ describe('speciesOccurrenceMapHelpers', () => {
     });
   });
 
+  it('exposes the escaped species name for the popup', () => {
+    const [named, unnamed] = preparePointsForMapHtml([
+      { catalogNumber: '1', scientificName: 'Quercus <alba>' },
+      { catalogNumber: '2' },
+    ]);
+    expect(named.popupSpeciesName).toBe('Quercus &lt;alba&gt;');
+    expect(unnamed.popupSpeciesName).toBeNull();
+  });
+
   describe('preparePointsForMapHtml media fields', () => {
     it('exposes escaped popup media fields when present', () => {
       const [result] = preparePointsForMapHtml([

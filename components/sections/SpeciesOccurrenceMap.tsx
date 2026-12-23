@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { MapLoadingIndicator } from '@/components/sections/speciesOccurrenceMap/MapLoadingIndicator';
+import type { Flag } from '@/utils/flag';
 import React from 'react';
 import {
   ActivityIndicator,
@@ -125,7 +127,16 @@ export type MapBounds = {
   /** In MapLibre's convention (the world is 512 * 2^zoom px), on both renderers. */
   zoom?: number;
 };
-type MapBoundsMessage = { type: 'mapBounds'; moving?: boolean } & MapBounds;
+/** `points`: [longitude, latitude] of places on screen, from the globe only. */
+type MapMove = Required<MapBounds> & {
+  points?: [number, number][];
+  moving?: boolean;
+};
+type MapBoundsMessage = {
+  type: 'mapBounds';
+  moving?: boolean;
+  points?: MapMove['points'];
+} & MapBounds;
 
 function isMapBoundsMessage(msg: unknown): msg is MapBoundsMessage {
   if (!msg || typeof msg !== 'object') return false;
@@ -141,11 +152,12 @@ function isMapBoundsMessage(msg: unknown): msg is MapBoundsMessage {
 
 /** Calls onMapMove for every report, and onMapBounds once the map has settled. */
 function forwardMapBounds(
-  { north, south, east, west, zoom, moving }: MapBoundsMessage,
+  { north, south, east, west, zoom, points, moving }: MapBoundsMessage,
   onMapBounds?: (bounds: MapBounds) => void,
-  onMapMove?: (bounds: Required<MapBounds>) => void,
+  onMapMove?: (move: MapMove) => void,
 ) {
-  if (zoom != null) onMapMove?.({ north, south, east, west, zoom });
+  if (zoom != null)
+    onMapMove?.({ north, south, east, west, zoom, points, moving });
   if (!moving) onMapBounds?.({ north, south, east, west, zoom });
 }
 
@@ -173,6 +185,10 @@ type SpeciesOccurrenceMapProps = {
   // don't do this kind of same-data-different-view swapping).
   refitOnOccurrencesChange?: unknown;
   loading?: boolean;
+  /** Something for the map is on its way: shows a spinner in the corner. */
+  pending?: boolean;
+  /** The same, for what changes while the map moves. */
+  pendingFlag?: Flag;
   error?: string | null;
   height?: DimensionValue;
   highlightedCatalogs?: (number | string)[];
@@ -217,7 +233,7 @@ type SpeciesOccurrenceMapProps = {
   variableDataLoading?: boolean;
   onMapBounds?: (bounds: MapBounds) => void;
   /** Like onMapBounds, but also called repeatedly while the map is moving. */
-  onMapMove?: (bounds: Required<MapBounds>) => void;
+  onMapMove?: (move: MapMove) => void;
   disableObservationQuery?: boolean;
   varUnits?: string | null;
   gradientStops?: [number, number, number][] | null;
@@ -339,6 +355,8 @@ export function SpeciesOccurrenceMap({
   occurrences,
   refitOnOccurrencesChange,
   loading = false,
+  pending = false,
+  pendingFlag,
   error = null,
   height,
   highlightedCatalogs = [],
@@ -1776,6 +1794,14 @@ export function SpeciesOccurrenceMap({
             }}
           />
         ) : null}
+        {loading || !html ? null : (
+          <MapLoadingIndicator
+            iframeRef={iframeRef}
+            pending={pending}
+            pendingFlag={pendingFlag}
+            besideZoomButtons={!globeView}
+          />
+        )}
         {loading || !html ? (
           <View
             style={[
@@ -1798,6 +1824,27 @@ type NativeLeafletFrameProps = {
   html: string;
   onLoad?: () => void;
 };
+
+/** Fonts don't carry over into a frame, so give it the page's own Inter. */
+function shareFonts(frame: HTMLIFrameElement | null) {
+  const target = frame?.contentDocument;
+  if (!target?.head) return;
+  const rules: string[] = [];
+  for (const sheet of Array.from(document.styleSheets)) {
+    try {
+      for (const rule of Array.from(sheet.cssRules)) {
+        if (/^@font-face[^}]*Inter_/.test(rule.cssText)) {
+          rules.push(rule.cssText);
+        }
+      }
+    } catch {
+      // Another site's stylesheet can't be read, and isn't where Inter is.
+    }
+  }
+  const style = target.createElement('style');
+  style.textContent = rules.join('\n');
+  target.head.appendChild(style);
+}
 
 const NativeLeafletFrame = React.forwardRef<
   HTMLIFrameElement,
@@ -1866,7 +1913,10 @@ const NativeLeafletFrame = React.forwardRef<
       sandbox:
         'allow-same-origin allow-scripts allow-popups allow-popups-to-escape-sandbox',
       referrerPolicy: MAP_REFERRER_POLICY,
-      onLoad,
+      onLoad: () => {
+        shareFonts(internalRef.current);
+        onLoad?.();
+      },
     }),
   );
 });

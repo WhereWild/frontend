@@ -7,7 +7,7 @@
 export const MAX_OCCURRENCE_TILE_ZOOM = 16;
 
 /** A tilted or very large viewport drops to a coarser zoom past this. */
-const MAX_VISIBLE_TILES = 40;
+const MAX_VISIBLE_TILES = 64;
 
 /** A tile can be thinned like a coarser (< 0) or finer (> 0) zoom's. Must match
  * util/occurrence_tiles.py's DETAILS. */
@@ -26,6 +26,11 @@ export type OccurrenceViewport = {
   west: number;
   /** In MapLibre's convention: the world is 512 * 2^zoom pixels wide. */
   zoom: number;
+  /** [longitude, latitude] of a place in every tile on screen at this zoom,
+   * margin included. A globe sends these: its box can span most of the world. */
+  points?: [number, number][];
+  /** More of the same movement will follow. */
+  moving?: boolean;
 };
 
 export type TileCoord = { z: number; x: number; y: number };
@@ -42,7 +47,21 @@ function latitudeToTileY(latitude: number, tilesPerAxis: number): number {
   return Math.max(0, Math.min(tilesPerAxis - 1, y));
 }
 
+function tilesAtPoints(points: [number, number][], z: number): TileCoord[] {
+  const n = 2 ** z;
+  const tiles = new Map<number, TileCoord>();
+  for (const [longitude, latitude] of points) {
+    const column = Math.floor(((longitude + 180) / 360) * n);
+    const x = ((column % n) + n) % n;
+    const y = latitudeToTileY(latitude, n);
+    tiles.set(x * n + y, { z, x, y });
+  }
+  // In the order of their position, so the same tiles always compare equal.
+  return [...tiles.entries()].sort(([a], [b]) => a - b).map(([, tile]) => tile);
+}
+
 function tilesAtZoom(viewport: OccurrenceViewport, z: number): TileCoord[] {
+  if (viewport.points?.length) return tilesAtPoints(viewport.points, z);
   const n = 2 ** z;
   const toColumn = (longitude: number) =>
     Math.floor(((longitude + 180) / 360) * n);
@@ -74,8 +93,8 @@ function tilesAtZoom(viewport: OccurrenceViewport, z: number): TileCoord[] {
     .map(({ x, y }) => ({ z, x, y }));
 }
 
-/** The occurrence tiles covering a viewport and a margin around it. Rounding the zoom down draws each
- * tile at 512-1024px, which puts its 128x128 thinning cells 4-8px apart. */
+/** The occurrence tiles covering a viewport and a margin around it. Rounding
+ * the zoom down draws each tile at 512-1024px, which puts its 128x128 thinning cells 4-8px apart. */
 export function visibleOccurrenceTiles(
   viewport: OccurrenceViewport,
 ): TileCoord[] {

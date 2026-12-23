@@ -73,6 +73,23 @@ describe('OccurrenceTileLoader', () => {
     expect(ids()).toEqual(['a']);
   });
 
+  it('says it is pending until the dots are in place', async () => {
+    const states: boolean[] = [];
+    loader = new OccurrenceTileLoader(
+      () => {},
+      100,
+      (pending) => states.push(pending),
+    );
+    loader.update(query(), [WEST]);
+    expect(states[states.length - 1]).toBe(true);
+    await settle();
+    expect(states[states.length - 1]).toBe(false);
+    loader.setView([EAST]);
+    expect(states[states.length - 1]).toBe(true);
+    await settle();
+    expect(states[states.length - 1]).toBe(false);
+  });
+
   it('fetches only tiles it does not already have', async () => {
     loader.update(query(), [WEST]);
     await settle();
@@ -136,25 +153,95 @@ describe('OccurrenceTileLoader', () => {
     expect(requested).toContain('1/0/0');
   });
 
-  it('uses the finest detail that fits the dot budget', async () => {
-    const details: number[] = [];
-    const counts = [1, 5, 20, 60, 90, 300, 900];
+  it('leaves the dots alone until the map stops moving', async () => {
+    loader.update(query(), [WEST]);
+    await settle();
+    snapshots = [];
+    loader.setView([EAST], true);
+    await settle();
+    expect(requested).toContain('1/1/0');
+    expect(snapshots).toHaveLength(0);
+    // The next notch of a mouse wheel.
+    loader.setView([EAST], false);
+    await jest.advanceTimersByTimeAsync(100);
+    loader.setView([EAST], true);
+    await settle();
+    expect(snapshots).toHaveLength(0);
+    loader.setView([EAST], false);
+    await settle();
+    expect(snapshots).toHaveLength(1);
+    expect(ids()).toEqual(['c']);
+  });
+
+  it('leaves out dots when even the coarsest detail has too many', async () => {
+    const all = Array.from({ length: 1000 }, (_, i) => String(4_000_000 + i));
     const dense = {
       ...query(),
-      fetchTile: async (tile: TileCoord, detail: number) => {
-        if (tile.z > 0) details.push(detail);
-        return { ...makeTile(['a']), detailCounts: counts };
-      },
+      fetchTile: async (tile: TileCoord) => makeTile(tile.z ? all : ['a']),
     };
     loader.update(dense, [WEST]);
     await settle();
-    // 90 would fit the budget of 100, but not with headroom.
-    expect(details).toEqual([0, 1]);
+    expect(ids().length).toBeGreaterThan(80);
+    expect(ids().length).toBeLessThan(120);
+  });
 
-    // Two such tiles hold 120 at that detail: over budget, so step back.
-    loader.setView([WEST, EAST]);
-    await settle();
-    expect(details[details.length - 1]).toBe(0);
+  describe('detail', () => {
+    // Twice the budget of 100 may be loaded, and the excess left out.
+    const COUNTS = [5, 20, 60, 150, 190, 300, 900];
+    let details: number[];
+    const dense = () => ({
+      ...query(),
+      fetchTile: async (tile: TileCoord, detail: number) => {
+        if (tile.z > 0) details.push(detail);
+        const n = COUNTS[detail + 2];
+        const first = 4_000_000 + tile.x * 1000;
+        return {
+          ...makeTile(Array.from({ length: n }, (_, i) => String(first + i))),
+          detailCounts: COUNTS,
+        };
+      },
+    });
+
+    it('goes over the budget a bit, and leaves out the excess', async () => {
+      details = [];
+      loader.update(dense(), [WEST]);
+      await settle();
+      expect(details).toEqual([-2, 2]);
+      expect(ids().length).toBeGreaterThan(80);
+      expect(ids().length).toBeLessThan(120);
+
+      // Two such tiles hold 380: too many, so step back.
+      loader.setView([WEST, EAST]);
+      await settle();
+      expect(details[details.length - 1]).toBe(0);
+    });
+
+    it('replaces the dots once when zooming in', async () => {
+      details = [];
+      loader.update(dense(), [WEST]);
+      await settle();
+      snapshots = [];
+      loader.setView([
+        { z: 2, x: 0, y: 0 },
+        { z: 2, x: 1, y: 0 },
+      ]);
+      await settle();
+      expect(snapshots).toHaveLength(1);
+    });
+
+    it('never shows fewer dots on the way to more detail', async () => {
+      details = [];
+      loader.update(dense(), [EAST]);
+      await settle();
+      snapshots = [];
+      // Zooming out starts over at the coarsest detail.
+      loader.setView([{ z: 0, x: 0, y: 0 }]);
+      await settle();
+      expect(snapshots.length).toBeGreaterThan(0);
+      snapshots.forEach((s) =>
+        expect(s.occurrences.length).toBeGreaterThan(80),
+      );
+    });
   });
 
   it('ignores a response for filters that are no longer selected', async () => {
