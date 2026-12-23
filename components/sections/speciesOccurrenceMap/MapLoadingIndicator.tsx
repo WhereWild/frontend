@@ -26,7 +26,7 @@ type MapLoadingIndicatorProps = {
   besideZoomButtons?: boolean;
 };
 
-/** A spinner above the legend while anything on the map is still on its way.
+/** A spinner in the top left corner while anything on the map is still on its way.
  * Keeps its own state, so showing it never redraws the map or the page. */
 export function MapLoadingIndicator({
   iframeRef,
@@ -84,11 +84,11 @@ export function MapLoadingIndicator({
 }
 
 const styles = StyleSheet.create({
-  // Centered over the legend, which starts at 82.
+  // In the corner, in the space the legend leaves above it.
   container: {
     position: 'absolute',
     left: 8,
-    top: 34,
+    top: 8,
     width: 40,
     height: 40,
     zIndex: 1000,

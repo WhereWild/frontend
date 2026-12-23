@@ -185,7 +185,7 @@ type SpeciesOccurrenceMapProps = {
   // don't do this kind of same-data-different-view swapping).
   refitOnOccurrencesChange?: unknown;
   loading?: boolean;
-  /** Something for the map is on its way: spins above the legend. */
+  /** Something for the map is on its way: shows a spinner in the corner. */
   pending?: boolean;
   /** The same, for what changes while the map moves. */
   pendingFlag?: Flag;
