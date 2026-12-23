@@ -54,6 +54,7 @@ import {
   isVariableCircular,
 } from '@/components/sections/speciesEnvironment/model';
 import { useAutoAdaptRange } from '@/hooks/useAutoAdaptRange';
+import { useVisibleDotRange } from '@/hooks/useVisibleDotRange';
 import { useScrollLock } from '@/context/ScrollLockContext';
 import {
   BACKEND_BASE,
@@ -1019,10 +1020,6 @@ export default function Species({
   const baseObservationValues = isTiled
     ? tiled.values
     : fetchedObservationValues;
-  const dotMin = isTiled ? (tiled.valueRange?.q01 ?? null) : obsDotMin;
-  const dotMax = isTiled ? (tiled.valueRange?.q99 ?? null) : obsDotMax;
-  const labelMin = isTiled ? (tiled.valueRange?.min ?? null) : obsLabelMin;
-  const labelMax = isTiled ? (tiled.valueRange?.max ?? null) : obsLabelMax;
   const variableDataLoading = isTiled
     ? tiled.values === null
     : variableValuesLoading;
@@ -1193,11 +1190,12 @@ export default function Species({
   // fallback), so without this the button would show even when the heatmap
   // overlay itself isn't currently displayed (basemap on 'standard'/
   // 'satellite' instead).
-  const isAutoAdaptApplicable =
-    basemapMode === 'variable' &&
+  // That is for the basemap: the dots can adapt whichever basemap is shown.
+  const canDotsAutoAdapt =
     Boolean(selectedVariableMeta) &&
     !isVariableCategorical(selectedVariableMeta) &&
     !isVariableCircular(selectedVariableMeta);
+  const isAutoAdaptApplicable = basemapMode === 'variable' && canDotsAutoAdapt;
   const {
     autoAdaptEnabled,
     toggleAutoAdapt,
@@ -1214,6 +1212,21 @@ export default function Species({
     catalogRenderMin: selectedVariableMeta?.renderMin,
     catalogRenderMax: selectedVariableMeta?.renderMax,
   });
+  const visibleRange = useVisibleDotRange({
+    enabled: autoAdaptEnabled && canDotsAutoAdapt,
+    dots: occurrences,
+    values: baseObservationValues,
+    bounds: mapBounds,
+    selected: highlightedCatalogs,
+    pendingFlag: isTiled ? tiled.pendingFlag : undefined,
+  });
+  const fullRange = isTiled
+    ? tiled.valueRange
+    : { q01: obsDotMin, q99: obsDotMax, min: obsLabelMin, max: obsLabelMax };
+  const dotMin = visibleRange?.min ?? fullRange?.q01 ?? null;
+  const dotMax = visibleRange?.max ?? fullRange?.q99 ?? null;
+  const labelMin = visibleRange?.min ?? fullRange?.min ?? null;
+  const labelMax = visibleRange?.max ?? fullRange?.max ?? null;
 
   const heatmapTileUrl = React.useMemo(() => {
     if (!selectedVariableMeta?.id) return null;
@@ -1687,7 +1700,7 @@ export default function Species({
                   renderMax={isAutoAdaptApplicable ? effectiveRenderMax : null}
                   onBoundsChange={handleAutoAdaptBoundsChange}
                   enableAutoAdaptToggle
-                  autoAdaptApplicable={isAutoAdaptApplicable}
+                  autoAdaptApplicable={canDotsAutoAdapt}
                   autoAdaptEnabled={autoAdaptEnabled}
                   onToggleAutoAdapt={toggleAutoAdapt}
                   isCircular={isVariableCircular(selectedVariableMeta)}

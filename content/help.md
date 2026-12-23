@@ -203,7 +203,7 @@ After that there is a button to switch into 2d vs globe view. When in 2d mode, y
 
 Below the switcher there is a mountain symbol that toggles 3d terrain. 3d terrain is much more noticeable when zoomed in and at an angle. By holding control and dragging on the map, you can control the pitch of the camera angle. On mobile this is done by scrolling with two fingers at once.
 
-Right below that, there is the basemap picker. You can toggle between a basic tile basemap, satellite basemap, and the selected variable as a basemap. When the basic tile basemap is selected, there will be a palette icon that allows you to change the theme of the basemap.
+Right below that, there is the basemap picker. You can toggle between a basic tile basemap, satellite basemap, and the selected variable as a basemap. When the basic tile basemap is selected, there will be a palette icon that allows you to change the theme of the basemap. For numeric variables, there is also a ruler icon that turns on "auto-adapt" mode, which re-colors the dots to the range of the ones in view.
 
 Finally, there is an upload button that allows you to upload a geojson of any bounding box you want, and it will apply it as a "location filter" of sorts just like any other filter. When polygon filters are in place, you can click the eraser icon to remove the one at the top of the stack.
 
@@ -281,7 +281,7 @@ You can try all sorts of cool queries out; find plants that grow on the highest 
 
 Finally, you can get to the maps page by clicking the link on the home page, or in the footer. The maps page is simply a way to explore the GIS data WhereWild provides without needing any specific occurrence data.
 
-The only real difference here is an extra setting and options to filter the map. The last button on the right will be a ruler icon that turns on "auto-adapt" mode, making the tiles in view be re-colored to the min/max of said tiles. This helps add contrast on small, local areas and especially when viewing variables with high ranges that stretch the colorization; for example, the Salt Lake area's precipitation before and after:
+The only real difference here is that there are options to filter the map, and that the "auto-adapt" mode works on the map itself. The ruler icon turns it on, making the tiles in view be re-colored to the min/max of said tiles. This helps add contrast on small, local areas and especially when viewing variables with high ranges that stretch the colorization; for example, the Salt Lake area's precipitation before and after:
 
 ![Maps page showing Salt Lake area precipitation before auto-adapt is enabled, with low contrast across the visible tiles](help_maps_autoadapt_before)
 

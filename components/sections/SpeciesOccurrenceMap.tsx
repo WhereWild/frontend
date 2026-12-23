@@ -1825,6 +1825,27 @@ type NativeLeafletFrameProps = {
   onLoad?: () => void;
 };
 
+/** Fonts don't carry over into a frame, so give it the page's own Inter. */
+function shareFonts(frame: HTMLIFrameElement | null) {
+  const target = frame?.contentDocument;
+  if (!target?.head) return;
+  const rules: string[] = [];
+  for (const sheet of Array.from(document.styleSheets)) {
+    try {
+      for (const rule of Array.from(sheet.cssRules)) {
+        if (/^@font-face[^}]*Inter_/.test(rule.cssText)) {
+          rules.push(rule.cssText);
+        }
+      }
+    } catch {
+      // Another site's stylesheet can't be read, and isn't where Inter is.
+    }
+  }
+  const style = target.createElement('style');
+  style.textContent = rules.join('\n');
+  target.head.appendChild(style);
+}
+
 const NativeLeafletFrame = React.forwardRef<
   HTMLIFrameElement,
   NativeLeafletFrameProps
@@ -1892,7 +1913,10 @@ const NativeLeafletFrame = React.forwardRef<
       sandbox:
         'allow-same-origin allow-scripts allow-popups allow-popups-to-escape-sandbox',
       referrerPolicy: MAP_REFERRER_POLICY,
-      onLoad,
+      onLoad: () => {
+        shareFonts(internalRef.current);
+        onLoad?.();
+      },
     }),
   );
 });

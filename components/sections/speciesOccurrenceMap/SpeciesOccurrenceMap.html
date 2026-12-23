@@ -1155,6 +1155,7 @@ const ENABLE_OFFLINE_FALLBACK = __ENABLE_OFFLINE_FALLBACK__;
       var bdr  = palette.surfaceBorder;
       var css  = [
         '.leaflet-container a,.leaflet-container a:visited{color:' + link + ' !important}',
+        '.leaflet-popup-content{font-family:Inter_400Regular,"Helvetica Neue",Arial,Helvetica,sans-serif}',
         '.leaflet-popup-content-wrapper,.leaflet-popup-tip{background:' + bg + ';color:' + text + ';box-shadow:0 2px 8px rgba(0,0,0,0.25)}',
         '.leaflet-container a.leaflet-popup-close-button{color:' + text + ' !important}',
         '.leaflet-bar a,.leaflet-bar a:hover{background:' + bg + ';color:' + text + ' !important;border-bottom-color:' + bdr + '}',
@@ -2022,9 +2023,10 @@ const ENABLE_OFFLINE_FALLBACK = __ENABLE_OFFLINE_FALLBACK__;
       return img + attributionLine + licenseLine;
     }
 
-    // Pre-escaped by preparePointsForMapHtml.
+    // Styled like the name on ObservationCard. Pre-escaped by
+    // preparePointsForMapHtml.
     function buildSpeciesNameHtml(speciesName) {
-      return speciesName ? '<div style="font-weight:600;max-width:200px">' + speciesName + '</div>' : '';
+      return speciesName ? '<div style="font-style:italic;font-size:14px;max-width:200px">' + speciesName + '</div>' : '';
     }
 
     function buildObservationPopupContent(speciesName, catalogHref, catalogLabel, varValue, varColor, varLabel, varShape, mediaUrl, mediaAttribution, mediaLicense, mediaLicenseUrl) {
