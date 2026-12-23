@@ -333,6 +333,7 @@ describe('speciesOccurrenceMapHelpers', () => {
               marker.style = { ...nextStyle };
             }),
             setLatLng: jest.fn(),
+            getLatLng: jest.fn(() => ({ lat: coords[0], lng: coords[1] })),
             bindPopup: jest.fn(),
             openPopup: jest.fn(),
             isPopupOpen: jest.fn(() => false),
