@@ -36,6 +36,7 @@ export type EnvironmentVariableOption = {
   group?: string | null;
   groupLabel?: string | null;
   version?: number | null;
+  forecastHours?: number[];
   compositionGroup?: string | null;
   compositionAxis?: 'top' | 'bottom_left' | 'bottom_right' | null;
   compositionLabel?: string | null;

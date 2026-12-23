@@ -55,6 +55,7 @@ import {
 import {
   COLORMAPS,
   CIRCULAR_COLORMAPS,
+  DEFAULT_COLORMAP,
 } from '@/components/sections/speciesOccurrenceMap/variableColors';
 import { getCbShape } from '@/components/sections/speciesOccurrenceMap/cbColors';
 import {
@@ -179,7 +180,7 @@ export function UploadPreview({
   const palette = Colors[scheme === 'dark' ? 'dark' : 'light'];
   const settings = useOptionalSettings();
   const units = settings?.units;
-  const selectedColormap = settings?.colormap ?? 'viridis';
+  const selectedColormap = settings?.colormap ?? DEFAULT_COLORMAP;
   const setSelectedColormap = settings?.setColormap;
   const selectedCircularColormap = settings?.circularColormap ?? 'twilight_90';
   const setSelectedCircularColormap = settings?.setCircularColormap;

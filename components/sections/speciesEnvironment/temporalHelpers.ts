@@ -41,6 +41,9 @@ const WINDOW_LABELS: Record<number, string> = {
   168: '1 week',
   720: '1 month',
   2160: '3 months',
+  4320: '6 months',
+  6480: '9 months',
+  8760: '12 months',
 };
 
 export function formatWindowHours(hours: number): string {

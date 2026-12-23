@@ -37,6 +37,7 @@ export function useSearchController({
 
   const resolvedSearchQuery = isNative ? nativeSearchQuery : searchQuery;
   const {
+    debouncedQuery,
     searchContext,
     searchResults,
     searchSortDensity,
@@ -47,10 +48,13 @@ export function useSearchController({
     query: resolvedSearchQuery,
     filterParams,
   });
+  const queryPending =
+    searchEnabled && resolvedSearchQuery.trim() !== debouncedQuery;
 
   return {
     nativeSearchQuery,
     setNativeSearchQuery,
+    queryPending,
     searchContext,
     searchResults,
     searchSortDensity,

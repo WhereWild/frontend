@@ -1533,6 +1533,25 @@ describe('Search screen', () => {
     expect(screen.getAllByLabelText('Species card loading')).toHaveLength(10);
   });
 
+  it('shows loading cards while the variables of a ranking are being fetched', () => {
+    mockUseSearchFilters.mockReturnValue({
+      ...mockFiltersResult,
+      sortVariableLoading: true,
+      filterParams: {
+        ...mockFilterParams,
+        withinTaxonId: '6',
+        descendantRank: 'SPECIES',
+        sortVariable: undefined,
+      },
+    });
+    render(<Search />);
+
+    expect(screen.getAllByLabelText('Species card loading')).toHaveLength(10);
+    expect(
+      screen.queryByText('Enter a search term to see results.'),
+    ).toBeNull();
+  });
+
   it('shows empty state message when no results', () => {
     render(<Search />);
 

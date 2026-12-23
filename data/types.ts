@@ -433,6 +433,8 @@ export type EnvironmentVariableDefinition = {
   groupLabel?: string | null;
   agg?: string | null;
   version?: number | null;
+  /** Hours ahead that there are forecast maps of this variable for. */
+  forecastHours?: number[];
   /** Which ternary/compositional group (if any) this variable's raw value is
    * a member of, e.g. "soil_texture" for sand/silt/clay — see
    * config/gis/catalog.json's composition_group. */

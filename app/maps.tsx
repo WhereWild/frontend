@@ -69,23 +69,14 @@ const FALLBACK_VARIABLES: EnvironmentVariableOption[] = [
   },
 ];
 
-const FORECAST_OPTIONS: SelectOption[] = [
-  { value: 'now', label: 'Now' },
-  { value: '1h', label: '+1 hour' },
-  { value: '8h', label: '+8 hours' },
-  { value: '24h', label: '+24 hours' },
-  { value: '3d', label: '+3 days' },
-  { value: '7d', label: '+7 days' },
+const FORECAST_OPTIONS: (SelectOption & { hours: number })[] = [
+  { value: 'now', label: 'Now', hours: 0 },
+  { value: '1h', label: '+1 hour', hours: 1 },
+  { value: '8h', label: '+8 hours', hours: 8 },
+  { value: '24h', label: '+24 hours', hours: 24 },
+  { value: '3d', label: '+3 days', hours: 72 },
+  { value: '7d', label: '+7 days', hours: 168 },
 ];
-
-const FORECAST_HOUR_MAP: Record<string, number> = {
-  now: 0,
-  '1h': 1,
-  '8h': 8,
-  '24h': 24,
-  '3d': 72,
-  '7d': 168,
-};
 
 const toVariableOption = (
   variables: Awaited<ReturnType<typeof fetchEnvironmentVariables>>,
@@ -103,6 +94,7 @@ const toVariableOption = (
     group: e.group ?? null,
     groupLabel: e.groupLabel ?? null,
     version: e.version ?? null,
+    forecastHours: e.forecastHours,
   }));
 
 // Parses ?slice=<json> — a JSON-encoded MapChainExtra[] (see
@@ -223,8 +215,15 @@ export default function Maps() {
   const isCategorical = isVariableCategorical(selectedVariableMeta);
 
   const [selectedForecast, setSelectedForecast] = useState('now');
-  const selectedForecastH = FORECAST_HOUR_MAP[selectedForecast] ?? 0;
-  const forecastH = isRecentWeather ? selectedForecastH : 0;
+  // Only what the backend has maps for; without any there is nothing to pick.
+  const forecastOptions = isRecentWeather
+    ? FORECAST_OPTIONS.filter(
+        ({ hours }) =>
+          hours === 0 || selectedVariableMeta?.forecastHours?.includes(hours),
+      )
+    : [];
+  const forecastH =
+    forecastOptions.find(({ value }) => value === selectedForecast)?.hours ?? 0;
 
   // The map's live class/range selection + filter chain, surfaced from
   // VariableHeatmapMap for the header "Selected range:" / "And filtering…"
@@ -253,7 +252,7 @@ export default function Maps() {
       try {
         const fetched = await fetchEnvironmentVariables({
           units,
-          forecastH: selectedForecastH,
+          forecastH,
         });
         if (cancelled || !fetched.length) return;
         const mapped = toVariableOption(fetched);
@@ -265,7 +264,7 @@ export default function Maps() {
     return () => {
       cancelled = true;
     };
-  }, [units, selectedForecastH]);
+  }, [units, forecastH]);
 
   // Mirrors the current selections into the URL, same as the species page.
   useUrlQuerySync({ variable: selectedVariable });
@@ -375,8 +374,10 @@ export default function Maps() {
               headingText={selectedVariableMeta?.label ?? 'Variable'}
               metaText={mapMetaText}
               chainDescription={mapChainDescription}
-              forecastOptions={isRecentWeather ? FORECAST_OPTIONS : undefined}
-              selectedForecast={selectedForecast}
+              forecastOptions={
+                forecastOptions.length > 1 ? forecastOptions : undefined
+              }
+              selectedForecast={forecastH > 0 ? selectedForecast : 'now'}
               onForecastChange={setSelectedForecast}
             />
 

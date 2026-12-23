@@ -33,6 +33,7 @@ import {
   getCbColor,
   type CbMode,
 } from '@/components/sections/speciesOccurrenceMap/cbColors';
+import { DEFAULT_COLORMAP } from '@/components/sections/speciesOccurrenceMap/variableColors';
 import type {
   UploadedCategoricalStatsRow,
   UploadedCategoricalValueLookupRow,
@@ -1999,7 +2000,7 @@ export const buildUploadLocalSpeciesDataSource = ({
         ? getCbColor(
             variableId,
             Number(rawValue),
-            (options?.colormap ?? 'viridis') as CbMode,
+            (options?.colormap ?? DEFAULT_COLORMAP) as CbMode,
             categoryEntry?.color ?? '#888888',
           )
         : (categoryEntry?.color ?? null);

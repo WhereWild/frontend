@@ -883,7 +883,7 @@ export function SpeciesOccurrenceMap({
   // pre-toggle behavior of always showing the overlay whenever a
   // heatmapTileUrl is provided.
   const effectiveBasemapMode = enableBasemapModeToggle
-    ? (settings?.basemapMode ?? 'standard')
+    ? (settings?.basemapMode ?? 'satellite')
     : 'variable';
   const initialBasemapMode = React.useRef(effectiveBasemapMode);
   const initialAutoAdaptApplicable = React.useRef(autoAdaptApplicable);

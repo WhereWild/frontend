@@ -32,7 +32,10 @@ import { useEnvironmentStats } from './useEnvironmentStats';
 import { useEnvironmentVariableSelection } from './useEnvironmentVariableSelection';
 import { useHomeLocationPin } from './useHomeLocationPin';
 import type { CbMode } from '../speciesOccurrenceMap/cbColors';
-import type { ColormapId } from '../speciesOccurrenceMap/variableColors';
+import {
+  DEFAULT_COLORMAP,
+  type ColormapId,
+} from '../speciesOccurrenceMap/variableColors';
 import {
   isVariableOrdinal,
   parseClassId,
@@ -184,7 +187,7 @@ export function useSpeciesEnvironmentState({
   const isOrdinalVariable = isVariableOrdinal(selectedVariableMeta);
   const colorMode = resolveColorMode(
     isOrdinalVariable,
-    colormap ?? 'viridis',
+    colormap ?? DEFAULT_COLORMAP,
     cbMode,
   );
   // See components/sections/speciesOccurrenceMap/ordinalColorMode.ts --
@@ -194,7 +197,7 @@ export function useSpeciesEnvironmentState({
   const ordinalFallbackColor = useOrdinalFallbackColor(
     isOrdinalVariable,
     selectedVariableMeta,
-    colormap ?? 'viridis',
+    colormap ?? DEFAULT_COLORMAP,
   );
 
   // useEnvironmentStats needs the active chain (to send as `extra`, so the

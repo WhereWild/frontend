@@ -80,6 +80,9 @@ describe('temporalHelpers', () => {
       expect(formatWindowHours(168)).toBe('1 week');
       expect(formatWindowHours(720)).toBe('1 month');
       expect(formatWindowHours(2160)).toBe('3 months');
+      expect(formatWindowHours(4320)).toBe('6 months');
+      expect(formatWindowHours(6480)).toBe('9 months');
+      expect(formatWindowHours(8760)).toBe('12 months');
     });
 
     it('falls back to raw hours for unknown sizes', () => {
