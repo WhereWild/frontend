@@ -101,6 +101,7 @@ describe('speciesOccurrenceMapHelpers', () => {
     addTo: jest.Mock<MockLeafletMarker, []>;
     setStyle: jest.Mock<void, [Record<string, unknown>]>;
     setLatLng: jest.Mock;
+    getLatLng: jest.Mock;
     bindPopup: jest.Mock;
     openPopup: jest.Mock;
     isPopupOpen: jest.Mock;
