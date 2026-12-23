@@ -14,10 +14,15 @@ const MAX_CACHED_TILES = 256;
 /** Limits how often a moving map starts new requests. */
 const VIEW_LOAD_INTERVAL_MS = 60;
 /** Groups tiles that land together into one map update. */
-const PUBLISH_BATCH_MS = 60;
-/** Only add detail that leaves this much of the budget free, so panning into
- * a slightly denser area doesn't immediately take it away again. */
-const BUDGET_HEADROOM = 0.8;
+const PUBLISH_BATCH_MS = 150;
+/** A wheel zoom is a series of short movements; don't redraw between them. */
+const SETTLE_MS = 200;
+/** A new view replaces the dots in one go, unless it takes longer than this. */
+const PARTIAL_VIEW_AFTER_MS = 1500;
+/** Each detail has about 4 times the dots of the one before. Loading one that
+ * is this much over the budget, and leaving out the excess, keeps the density
+ * from jumping by as much when zooming. */
+const MAX_OVERLOAD = 2;
 const RETRY_DELAYS_MS = [1000, 3000];
 
 export type OccurrenceTileQuery = {
@@ -67,13 +72,19 @@ function samePoints(a: SpeciesOccurrence[], b: SpeciesOccurrence[]): boolean {
   );
 }
 
+/** A number from 0 to 1 that is always the same for an observation. */
+function rank({ catalogNumber }: SpeciesOccurrence): number {
+  return (Math.imul(Number(catalogNumber), 2654435761) >>> 0) / 2 ** 32;
+}
+
 /**
  * Decides which occurrence tiles to fetch and what the map should show while
  * they load. The z0 overview always loads first: it is small, covers the whole
  * taxon, and gives the map something to frame.
  *
- * It then picks the finest detail that keeps the view within `maxDots`: the
- * same for every tile, so density differences on the map are real.
+ * It then picks one detail for the whole view, so density differences on the map
+ * are real. If that has more than `maxDots`, an even share of each tile's dots
+ * is left out.
  *
  * Points are only taken off the map once their replacements have arrived, and
  * never because a request failed.
@@ -81,7 +92,10 @@ function samePoints(a: SpeciesOccurrence[], b: SpeciesOccurrence[]): boolean {
 export class OccurrenceTileLoader {
   private query: OccurrenceTileQuery | null = null;
   private view: TileCoord[] = [];
-  private detail = 0;
+  /** Starts with the least; its counts tell how much more fits. */
+  private detail = MIN_TILE_DETAIL;
+  private moving = false;
+  private viewChangedAt = 0;
   private snapshot = EMPTY_SNAPSHOT;
   /** Insertion order doubles as recency. */
   private cache = new Map<string, OccurrenceTile>();
@@ -89,6 +103,7 @@ export class OccurrenceTileLoader {
   private failed = new Set<string>();
   private loadTimer: ReturnType<typeof setTimeout> | null = null;
   private publishTimer: ReturnType<typeof setTimeout> | null = null;
+  private settleTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private readonly onChange: (snapshot: OccurrenceTileSnapshot) => void,
@@ -96,13 +111,14 @@ export class OccurrenceTileLoader {
   ) {}
 
   update(query: OccurrenceTileQuery | null, view: TileCoord[]): void {
-    // Extra detail was chosen for a sparser view than this may turn out to be.
+    // The detail was chosen for other dots, or for tiles of another size.
     if (
       query?.datasetKey !== this.query?.datasetKey ||
-      (view[0]?.z ?? 0) < (this.view[0]?.z ?? 0)
+      view[0]?.z !== this.view[0]?.z
     ) {
-      this.detail = Math.min(this.detail, 0);
+      this.detail = MIN_TILE_DETAIL;
     }
+    if (view !== this.view) this.viewChangedAt = Date.now();
     this.query = query;
     this.view = view;
     this.failed.clear();
@@ -124,21 +140,36 @@ export class OccurrenceTileLoader {
       void this.load(OVERVIEW_TILE, 0);
       return;
     }
+    // Everything may be cached already, at a finer detail than it starts with.
+    this.adjustDetail();
     this.publish();
     // Not restarted by later calls: a map in constant motion still loads.
     this.loadTimer ??= setTimeout(() => {
       this.loadTimer = null;
       this.loadView();
       this.adjustDetail();
+      this.publish();
     }, VIEW_LOAD_INTERVAL_MS);
   }
 
-  setView(view: TileCoord[]): void {
+  /** While the map is moving, tiles load but its dots stay as they are:
+   * redrawing them would make the movement stutter. */
+  setView(view: TileCoord[], moving = false): void {
+    this.clearTimer('settleTimer');
+    if (moving) this.moving = true;
+    else if (this.moving) {
+      this.settleTimer = setTimeout(() => {
+        this.settleTimer = null;
+        this.moving = false;
+        this.publish();
+      }, SETTLE_MS);
+    }
     this.update(this.query, view);
   }
 
   dispose(): void {
     this.query = null;
+    this.clearTimer('settleTimer');
     this.clearTimer('loadTimer');
     this.clearTimer('publishTimer');
     this.abortAllExcept(new Set());
@@ -175,18 +206,18 @@ export class OccurrenceTileLoader {
       tiles.reduce((sum, tile) => sum + tile.detailCounts[i], 0),
     );
     const current = this.detail - MIN_TILE_DETAIL;
+    const limit = this.maxDots * MAX_OVERLOAD;
     let best = 0;
     totals.forEach((total, i) => {
       // Strictly more: detail that adds no dots isn't worth a request.
-      if (total > totals[best] && total <= this.maxDots * BUDGET_HEADROOM) {
+      if (total > totals[best] && total <= limit) {
         best = i;
       }
     });
-    const tooMany = totals[current] > this.maxDots;
+    const tooMany = totals[current] > limit;
     if (!tooMany && totals[best] <= totals[current]) return;
     this.detail = best + MIN_TILE_DETAIL;
     this.loadView();
-    this.publish();
   }
 
   private async load(tile: TileCoord, detail = this.detail): Promise<void> {
@@ -242,11 +273,13 @@ export class OccurrenceTileLoader {
       this.publish();
       this.loadView();
       this.adjustDetail();
+      this.publish();
     } else if (!this.publishTimer) {
       this.publishTimer = setTimeout(() => {
         this.publishTimer = null;
-        this.publish();
+        // First, so a view on its way to more detail doesn't flash sparse.
         this.adjustDetail();
+        this.publish();
       }, PUBLISH_BATCH_MS);
     }
   }
@@ -262,10 +295,14 @@ export class OccurrenceTileLoader {
       !complete && this.view.some((tile) => !this.isSettled(tile));
     const sameDataset = snapshot.datasetKey === query.datasetKey;
     const sameVariable = snapshot.variableKey === query.variableKey;
-    // A new variable or slice changes the dots in place, so wait and do it in
-    // one go. Other filters move the map, which needs the overview right away.
+    if (this.moving && sameDataset && sameVariable) return;
+    // Wait and change the dots in one go: showing new ones among the old looks
+    // like a flicker. Only filters that move the map need the overview at once.
     const inPlace = snapshot.refitKey === query.refitKey;
-    if (inPlace && !(sameDataset && sameVariable) && isPending) return;
+    const isSlow = Date.now() - this.viewChangedAt > PARTIAL_VIEW_AFTER_MS;
+    if (inPlace && isPending && !(sameDataset && sameVariable && isSlow)) {
+      return;
+    }
 
     const points = new Map<string, SpeciesOccurrence>();
     const values = new Map<string, number>();
@@ -286,7 +323,19 @@ export class OccurrenceTileLoader {
         if (ancestor) add(ancestor.occurrences, ancestor.values);
       }
     }
-    for (const tile of loaded) add(tile.occurrences, tile.values);
+    const total = loaded.reduce(
+      (sum, tile) => sum + tile.occurrences.length,
+      0,
+    );
+    const share = this.maxDots / total;
+    for (const tile of loaded) {
+      add(
+        share < 1
+          ? tile.occurrences.filter((occ) => rank(occ) < share)
+          : tile.occurrences,
+        tile.values,
+      );
+    }
 
     const occurrences = [...points.values()];
     const unchanged =
@@ -333,7 +382,7 @@ export class OccurrenceTileLoader {
     });
   }
 
-  private clearTimer(name: 'loadTimer' | 'publishTimer'): void {
+  private clearTimer(name: 'loadTimer' | 'publishTimer' | 'settleTimer'): void {
     if (this[name]) clearTimeout(this[name]);
     this[name] = null;
   }

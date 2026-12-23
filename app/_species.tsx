@@ -762,9 +762,18 @@ export default function Species({
     () => setIsDrawingRegion(false),
     [],
   );
-  const mapOccurrences = isDrawingRegion
+  const shownOccurrences = isDrawingRegion
     ? occurrencesBeforeRegionFilter
     : occurrences;
+  // Only a large taxon's observations name their own species; the others are all
+  // of this page's.
+  const mapOccurrences = React.useMemo(
+    () =>
+      isTiled || !scientificName
+        ? shownOccurrences
+        : shownOccurrences.map((occ) => ({ scientificName, ...occ })),
+    [isTiled, scientificName, shownOccurrences],
+  );
 
   React.useEffect(() => {
     if (phenologyNoData && selectedPhenology) {

@@ -126,7 +126,10 @@ export type MapBounds = {
   zoom?: number;
 };
 /** `points`: [longitude, latitude] of places on screen, from the globe only. */
-type MapMove = Required<MapBounds> & { points?: [number, number][] };
+type MapMove = Required<MapBounds> & {
+  points?: [number, number][];
+  moving?: boolean;
+};
 type MapBoundsMessage = {
   type: 'mapBounds';
   moving?: boolean;
@@ -151,7 +154,8 @@ function forwardMapBounds(
   onMapBounds?: (bounds: MapBounds) => void,
   onMapMove?: (move: MapMove) => void,
 ) {
-  if (zoom != null) onMapMove?.({ north, south, east, west, zoom, points });
+  if (zoom != null)
+    onMapMove?.({ north, south, east, west, zoom, points, moving });
   if (!moving) onMapBounds?.({ north, south, east, west, zoom });
 }
 

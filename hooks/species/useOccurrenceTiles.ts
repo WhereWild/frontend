@@ -20,11 +20,9 @@ import {
   type OccurrenceViewport,
 } from '@/utils/occurrenceTiles';
 import React from 'react';
-import { Platform } from 'react-native';
 
-/** Dots loaded at once, including the margin around the screen. The phone map
- * draws each one in JavaScript; the web map has the GPU do it. */
-const MAX_DOTS = Platform.OS === 'web' ? 20_000 : 6_000;
+/** Dots shown at once, including the margin around the screen. */
+const MAX_DOTS = 50_000;
 
 /** Dragging a slice changes it every frame; wait for a pause. */
 const SLICE_DEBOUNCE_MS = 150;
@@ -76,6 +74,7 @@ export function useOccurrenceTiles({
   const [snapshot, setSnapshot] = React.useState(EMPTY_SNAPSHOT);
   const loaderRef = React.useRef<OccurrenceTileLoader | null>(null);
   const viewKeyRef = React.useRef('[]');
+  const movingRef = React.useRef(false);
 
   React.useEffect(() => {
     const loader = new OccurrenceTileLoader(
@@ -157,10 +156,12 @@ export function useOccurrenceTiles({
   const onViewportChange = React.useCallback((viewport: OccurrenceViewport) => {
     const tiles = visibleOccurrenceTiles(viewport);
     const viewKey = JSON.stringify(tiles);
+    const moving = !!viewport.moving;
     // Most movements don't change which tiles are needed.
-    if (viewKey === viewKeyRef.current) return;
+    if (viewKey === viewKeyRef.current && moving === movingRef.current) return;
     viewKeyRef.current = viewKey;
-    loaderRef.current?.setView(tiles);
+    movingRef.current = moving;
+    loaderRef.current?.setView(tiles, moving);
   }, []);
 
   // Deliberately ignores the phenology filter: the dropdown has to keep

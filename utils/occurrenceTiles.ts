@@ -29,6 +29,8 @@ export type OccurrenceViewport = {
   /** [longitude, latitude] of a place in every tile on screen at this zoom,
    * margin included. A globe sends these: its box can span most of the world. */
   points?: [number, number][];
+  /** More of the same movement will follow. */
+  moving?: boolean;
 };
 
 export type TileCoord = { z: number; x: number; y: number };
