@@ -79,22 +79,45 @@ export function useOccurrenceTiles({
   const viewKeyRef = React.useRef('[]');
   const movingRef = React.useRef(false);
   const [pendingFlag] = React.useState(createFlag);
+  const loaderPendingRef = React.useRef(false);
+  const latestSnapshotRef = React.useRef(EMPTY_SNAPSHOT);
+  const renderedSnapshotRef = React.useRef(EMPTY_SNAPSHOT);
+  const updatePending = React.useCallback(() => {
+    pendingFlag.set(
+      loaderPendingRef.current ||
+        latestSnapshotRef.current !== renderedSnapshotRef.current,
+    );
+  }, [pendingFlag]);
 
   React.useEffect(() => {
     const loader = new OccurrenceTileLoader(
-      // Interruptible, so rendering the page around the map can't stall a pan.
-      (next) => React.startTransition(() => setSnapshot(next)),
+      (next) => {
+        latestSnapshotRef.current = next;
+        updatePending();
+        // Interruptible, so rendering the page around the map can't stall a pan.
+        React.startTransition(() => setSnapshot(next));
+      },
       MAX_DOTS,
-      pendingFlag.set,
+      (pending) => {
+        loaderPendingRef.current = pending;
+        updatePending();
+      },
     );
     loaderRef.current = loader;
     return () => {
       loader.dispose();
       loaderRef.current = null;
       // Another taxon's dots are no placeholder for this one's.
+      latestSnapshotRef.current = EMPTY_SNAPSHOT;
       setSnapshot(EMPTY_SNAPSHOT);
     };
-  }, [taxonId, pendingFlag]);
+  }, [taxonId, updatePending]);
+
+  // Runs after the map's own effect has sent it the dots.
+  React.useEffect(() => {
+    renderedSnapshotRef.current = snapshot;
+    updatePending();
+  }, [snapshot, updatePending]);
 
   // Order doesn't matter to the server, so don't let it look like a change.
   const latestSliceKey = JSON.stringify(

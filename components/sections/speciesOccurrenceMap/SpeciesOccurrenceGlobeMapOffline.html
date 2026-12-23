@@ -319,6 +319,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
           }),
         });
       }, 100);
+      reportLoading();
     }
 
     function patchOccurrencePoints(added, removed) {
@@ -2515,19 +2516,30 @@ const PORTS_GEOJSON = {"type":"FeatureCollection","features":[{"type":"Feature",
       var se = tile(b.getSouth(), b.getEast());
       postToParent({ type: 'tilesChanged', z: z, x0: nw.x, y0: nw.y, x1: se.x, y1: se.y });
     }
-    // Tells the page whether tiles or dots are still on their way. Asks again
-    // until they aren't: not every load ends in an event of its own.
+    // Tells the page whether anything is still to be drawn. Asks again until it
+    // isn't: not every load ends in an event of its own.
     var loadingTimer = null;
-    map.on('dataloading', function() {
+    function isLoading() {
+      return !!occurrenceRedrawTimer
+        || !map.areTilesLoaded()
+        // Dots are first cut into tiles by a worker.
+        || (!!map.getSource('occurrences') && !map.isSourceLoaded('occurrences'));
+    }
+    function reportLoading() {
       if (loadingTimer) return;
+      postToParent({ type: 'mapLoading', loading: true });
       loadingTimer = setInterval(function() {
-        var loading = !map.areTilesLoaded();
-        postToParent({ type: 'mapLoading', loading: loading });
-        if (loading) return;
+        if (isLoading()) return;
         clearInterval(loadingTimer);
         loadingTimer = null;
-      }, 200);
-    });
+        // Loaded is not yet on screen: that takes one more frame.
+        map.once('render', function() {
+          if (!loadingTimer) postToParent({ type: 'mapLoading', loading: false });
+        });
+        map.triggerRepaint();
+      }, 100);
+    }
+    map.on('dataloading', reportLoading);
 
     map.on('moveend', postBounds);
     // Reported while moving too, so dots load ahead of the gesture's end.

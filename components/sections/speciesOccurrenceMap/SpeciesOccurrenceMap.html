@@ -1215,16 +1215,17 @@ const ENABLE_OFFLINE_FALLBACK = __ENABLE_OFFLINE_FALLBACK__;
     var loadingTimer = null;
     function reportLoading() {
       if (loadingTimer) return;
+      postToParent({ type: 'mapLoading', loading: true });
       loadingTimer = setInterval(function() {
         var loading = false;
         map.eachLayer(function(layer) {
           if (layer instanceof L.GridLayer && layer.isLoading()) loading = true;
         });
-        postToParent({ type: 'mapLoading', loading: loading });
         if (loading) return;
+        postToParent({ type: 'mapLoading', loading: false });
         clearInterval(loadingTimer);
         loadingTimer = null;
-      }, 200);
+      }, 100);
     }
     map.on('layeradd', function(event) {
       if (!(event.layer instanceof L.GridLayer)) return;
