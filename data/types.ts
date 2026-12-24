@@ -118,6 +118,7 @@ export type SpeciesPageData = SpeciesSummary & {
   allObscured?: boolean;
   taxonRank?: string | null;
   largeTaxon?: boolean;
+  observationCount?: number;
   /** The backend can serve this taxon's observations per map tile. */
   occurrenceTiles?: boolean;
   /** Whether observations can have a phenology: only plants flower. */
@@ -298,6 +299,7 @@ export type SpeciesApiDetail = SpeciesApiNormalized & {
   image_references?: string | null;
   taxonomyPath?: string | null;
   large_taxon?: boolean;
+  observation_count?: number;
   occurrence_tiles?: boolean;
   has_phenology?: boolean;
   has_annotations?: boolean;

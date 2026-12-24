@@ -28,7 +28,7 @@ import { createFlag, type Flag } from '@/utils/flag';
 import React from 'react';
 
 /** Dots shown at once, including the margin around the screen. */
-const MAX_DOTS = 50_000;
+export const MAX_DOTS = 50_000;
 
 /** Dragging a slice changes it every frame; wait for a pause. */
 const SLICE_DEBOUNCE_MS = 150;
