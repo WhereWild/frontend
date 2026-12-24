@@ -4,6 +4,7 @@
 
 import {
   buildDensitySamples,
+  extendDensitySamples,
   buildSelectionAreaPath,
   getDensityDomain,
   getSelectionBounds,
@@ -198,5 +199,26 @@ describe('placeLabels', () => {
     );
     expect(out[1]).not.toBeNull();
     expect(out[2]).toBeNull();
+  });
+});
+
+describe('extendDensitySamples', () => {
+  const samples = [0, 1, 2].map((x) => ({ x, y: 1 }));
+  const xs = (...args: Parameters<typeof extendDensitySamples>) =>
+    extendDensitySamples(...args).map((sample) => sample.x);
+
+  it('reaches the real minimum and maximum', () => {
+    expect(xs(samples, -5, 10)).toEqual([-5, -1, 0, 1, 2, 3, 10]);
+    expect(xs(samples, -0.5, 2.5)).toEqual([-0.5, 0, 1, 2, 2.5]);
+  });
+
+  it('leaves a curve alone that already covers them', () => {
+    expect(xs(samples, 0.5, 1.5)).toEqual([0, 1, 2]);
+    expect(xs(samples, null, undefined)).toEqual([0, 1, 2]);
+  });
+
+  it('gives the slice the values the chart is labelled with', () => {
+    const domain = getDensityDomain(extendDensitySamples(samples, -5, 10));
+    expect(getValueForLocation(100, 100, domain)).toBe(10);
   });
 });
