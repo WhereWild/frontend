@@ -51,6 +51,7 @@ type SpeciesBasics = {
   taxon_rank?: string | null;
   large_taxon?: boolean;
   occurrence_tiles?: boolean;
+  has_phenology?: boolean;
 };
 
 type SpeciesRouteParams = {
@@ -137,6 +138,7 @@ const buildSpeciesPageData = (
         : null,
     largeTaxon: payload.large_taxon === true,
     occurrenceTiles: payload.occurrence_tiles === true,
+    hasPhenology: payload.has_phenology !== false,
   };
 };
 

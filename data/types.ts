@@ -120,6 +120,8 @@ export type SpeciesPageData = SpeciesSummary & {
   largeTaxon?: boolean;
   /** The backend can serve this taxon's observations per map tile. */
   occurrenceTiles?: boolean;
+  /** Whether observations can have a phenology: only plants flower. */
+  hasPhenology?: boolean;
 };
 
 export type SpeciesEnvironmentSummary = {
@@ -291,6 +293,7 @@ export type SpeciesApiDetail = SpeciesApiNormalized & {
   taxonomyPath?: string | null;
   large_taxon?: boolean;
   occurrence_tiles?: boolean;
+  has_phenology?: boolean;
   heatmap?: {
     available?: boolean;
     resolved_model_id?: string | null;

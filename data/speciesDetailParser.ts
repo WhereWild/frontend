@@ -55,6 +55,7 @@ export const parseSpeciesApiDetail = (
     taxonomyPath: toFirstString(source.taxonomy_path, source.taxonomyPath),
     large_taxon: toOptionalBoolean(source.large_taxon),
     occurrence_tiles: toOptionalBoolean(source.occurrence_tiles),
+    has_phenology: toOptionalBoolean(source.has_phenology),
     heatmap: heatmapSource
       ? {
           available: toOptionalBoolean(heatmapSource.available),

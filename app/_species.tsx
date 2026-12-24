@@ -236,6 +236,7 @@ export type SpeciesScreenData = Pick<
   | 'taxonRank'
   | 'largeTaxon'
   | 'occurrenceTiles'
+  | 'hasPhenology'
 >;
 
 export const LOCATION_SEARCH_LIMIT = 500;
@@ -343,6 +344,7 @@ export default function Species({
     taxonRank,
     largeTaxon,
     occurrenceTiles,
+    hasPhenology = true,
   } = data;
   const colorScheme = useColorScheme();
   const mode = colorScheme === 'dark' ? 'dark' : 'light';
@@ -1583,12 +1585,14 @@ export default function Species({
                   onCountyChange={onCountyChange}
                 />
 
-                <SpeciesObservationFilters
-                  selectedPhenology={selectedPhenology}
-                  onPhenologyChange={setSelectedPhenology}
-                  phenologyCounts={phenologyCounts}
-                  disabled={largeTaxon && !isTiled}
-                />
+                {hasPhenology && (
+                  <SpeciesObservationFilters
+                    selectedPhenology={selectedPhenology}
+                    onPhenologyChange={setSelectedPhenology}
+                    phenologyCounts={phenologyCounts}
+                    disabled={largeTaxon && !isTiled}
+                  />
+                )}
 
                 <SpeciesEnvironmentSection
                   taxonId={taxonId}
