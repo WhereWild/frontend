@@ -8,7 +8,7 @@ You can either watch the video tutorial above, or follow along this guide (or bo
 
 # Species Page Basics
 
-You can get to a species page by simply searching for any species in the search bar at the top. Right now, we only have plants and fungi in our database. You can search by scientific or vernacular name.
+You can get to a species page by simply searching for any species in the search bar at the top. Our database has plants, animals, fungi, chromists and protozoa. You can search by scientific or vernacular name.
 
 The species this guide will be using will be *Opuntia fragilis*.
 

@@ -8,7 +8,7 @@ import { Linking, StyleSheet, View } from 'react-native';
 import { ThemedText } from '../text/ThemedText';
 
 const OPEN_METEO_ID = 'open_meteo';
-const NCEP_ID = 'ncep_gfs_open_meteo';
+const NCEP_ID = 'gfs';
 
 export function WeatherAttribution() {
   const dataSources = useDataSources();
