@@ -8,7 +8,12 @@ import {
   type OccurrenceSummary,
   type ValueRange,
 } from '@/data/apiOccurrenceTiles';
-import type { ExtraVariableFilter, SpeciesOccurrence } from '@/data/types';
+import { isAnnotationFilter } from '@/data/annotations';
+import type {
+  AnnotationCounts,
+  ExtraVariableFilter,
+  SpeciesOccurrence,
+} from '@/data/types';
 import {
   EMPTY_SNAPSHOT,
   OccurrenceTileLoader,
@@ -52,6 +57,7 @@ type UseOccurrenceTilesResult = {
   values: Map<string, number> | null;
   valueRange: ValueRange | null;
   phenologyCounts: Record<string, number> | null;
+  annotationCounts: AnnotationCounts | null;
   /** Observations matching the slices, or null without any. */
   slicedCount: number | null;
   /** The selected phenology matches nothing under the other filters. */
@@ -193,15 +199,24 @@ export function useOccurrenceTiles({
   }, []);
 
   // Deliberately ignores the phenology filter: the dropdown has to keep
-  // listing the other options.
+  // listing the other options. Annotations are counted per choice already.
+  const annotations = isAnnotationFilter(phenology) ? phenology : null;
   const [summary, setSummary] = React.useState<OccurrenceSummary | null>(null);
+  React.useEffect(
+    () => setSummary(null),
+    [taxonId, locationGid, startTimestamp, endTimestamp],
+  );
   React.useEffect(() => {
-    setSummary(null);
     if (!taxonId) return;
     const controller = new AbortController();
     fetchOccurrenceSummary(
       taxonId,
-      { location: locationGid, startTs: startTimestamp, endTs: endTimestamp },
+      {
+        location: locationGid,
+        phenology: annotations,
+        startTs: startTimestamp,
+        endTs: endTimestamp,
+      },
       controller.signal,
     )
       .then((result) => {
@@ -211,7 +226,7 @@ export function useOccurrenceTiles({
         // The map works without it; leave the count and options unset.
       });
     return () => controller.abort();
-  }, [taxonId, locationGid, startTimestamp, endTimestamp]);
+  }, [taxonId, locationGid, annotations, startTimestamp, endTimestamp]);
 
   const [slicedCount, setSlicedCount] = React.useState<number | null>(null);
   React.useEffect(() => {
@@ -261,8 +276,10 @@ export function useOccurrenceTiles({
     valueRange: hasValues ? snapshot.valueRange : null,
     slicedCount,
     phenologyCounts: summary?.phenologyCounts ?? null,
+    annotationCounts: summary?.annotationCounts ?? null,
     phenologyNoData:
       phenology != null &&
+      !annotations &&
       summary != null &&
       !summary.phenologyCounts[phenology],
     pendingFlag,

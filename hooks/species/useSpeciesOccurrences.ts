@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { useSpeciesDataSource } from '@/context/SpeciesDataSourceContext';
-import type { SpeciesOccurrence } from '@/data/types';
+import { isAnnotationFilter } from '@/data/annotations';
+import type { AnnotationCounts, SpeciesOccurrence } from '@/data/types';
 import React from 'react';
 
 type UseSpeciesOccurrencesParams = {
@@ -21,6 +22,7 @@ type UseSpeciesOccurrencesResult = {
   minTimestamp: number | null;
   maxTimestamp: number | null;
   phenologyCounts: Record<string, number> | null;
+  annotationCounts: AnnotationCounts | null;
   phenologyNoData: boolean;
 };
 
@@ -39,6 +41,7 @@ export const useSpeciesOccurrences = ({
   const [maxTimestamp, setMaxTimestamp] = React.useState<number | null>(null);
   const [phenologyCounts, setPhenologyCounts] = React.useState<Record<string, number> | null>(null);
   const [phenologyNoData, setPhenologyNoData] = React.useState(false);
+  const [annotationCounts, setAnnotationCounts] = React.useState<AnnotationCounts | null>(null);
   const requestRef = React.useRef(0);
 
   React.useEffect(() => {
@@ -73,7 +76,10 @@ export const useSpeciesOccurrences = ({
           setOccurrences(result.occurrences);
           setMinTimestamp(result.minTimestamp);
           setMaxTimestamp(result.maxTimestamp);
-          if (!phenology) {
+          setAnnotationCounts(result.annotationCounts ?? null);
+          if (isAnnotationFilter(phenology)) {
+            setPhenologyNoData(false);
+          } else if (!phenology) {
             setPhenologyCounts(result.phenologyCounts);
             setPhenologyNoData(false);
           } else {
@@ -105,6 +111,7 @@ export const useSpeciesOccurrences = ({
     minTimestamp,
     maxTimestamp,
     phenologyCounts,
+    annotationCounts,
     phenologyNoData,
   };
 };

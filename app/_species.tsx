@@ -90,7 +90,9 @@ import {
 } from 'react-native';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { SpeciesLocationFilters } from '@/components/sections/SpeciesLocationFilters';
+import { SpeciesAnnotationFilters } from '@/components/sections/SpeciesAnnotationFilters';
 import { SpeciesObservationFilters } from '@/components/sections/SpeciesObservationFilters';
+import { isAnnotationFilter } from '@/data/annotations';
 import { useOccurrenceTiles } from '@/hooks/species/useOccurrenceTiles';
 import { useSpeciesOccurrences } from '@/hooks/species/useSpeciesOccurrences';
 import { useSpeciesLocationFilters } from '@/hooks/species/useSpeciesLocationFilters';
@@ -237,6 +239,7 @@ export type SpeciesScreenData = Pick<
   | 'largeTaxon'
   | 'occurrenceTiles'
   | 'hasPhenology'
+  | 'hasAnnotations'
 >;
 
 export const LOCATION_SEARCH_LIMIT = 500;
@@ -345,6 +348,7 @@ export default function Species({
     largeTaxon,
     occurrenceTiles,
     hasPhenology = true,
+    hasAnnotations = false,
   } = data;
   const colorScheme = useColorScheme();
   const mode = colorScheme === 'dark' ? 'dark' : 'light';
@@ -566,6 +570,7 @@ export default function Species({
     loading: occurrenceLoading,
     error: occurrenceError,
     phenologyCounts,
+    annotationCounts,
     phenologyNoData,
   } = isTiled ? tiled : wholeTaxon;
 
@@ -577,11 +582,14 @@ export default function Species({
     if (appliedRoutePhenologyRef.current || !routePhenology) {
       return;
     }
-    if (phenologyCounts && routePhenology in phenologyCounts) {
+    if (
+      (hasAnnotations && isAnnotationFilter(routePhenology)) ||
+      (phenologyCounts && routePhenology in phenologyCounts)
+    ) {
       appliedRoutePhenologyRef.current = true;
       setSelectedPhenology(routePhenology);
     }
-  }, [routePhenology, phenologyCounts]);
+  }, [routePhenology, phenologyCounts, hasAnnotations]);
 
   // highlightObservation: deep-linked from /occurrence/{id} (see
   // app/occurrence/[id].tsx) — resolves the observation via the same
@@ -1590,6 +1598,15 @@ export default function Species({
                     selectedPhenology={selectedPhenology}
                     onPhenologyChange={setSelectedPhenology}
                     phenologyCounts={phenologyCounts}
+                    disabled={largeTaxon && !isTiled}
+                  />
+                )}
+
+                {hasAnnotations && (
+                  <SpeciesAnnotationFilters
+                    selected={selectedPhenology}
+                    onChange={setSelectedPhenology}
+                    counts={annotationCounts}
                     disabled={largeTaxon && !isTiled}
                   />
                 )}
