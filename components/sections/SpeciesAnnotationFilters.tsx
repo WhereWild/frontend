@@ -56,10 +56,7 @@ export function SpeciesAnnotationFilters({
               { label: 'All', value: '' },
               ...found
                 .sort((a, b) => b[1] - a[1])
-                .map(([value, count]) => ({
-                  label: `${capitalize(value)} (${count.toLocaleString()})`,
-                  value,
-                })),
+                .map(([value]) => ({ label: capitalize(value), value })),
             ]}
             value={chosen[name] ?? ''}
             onValueChange={(value) =>

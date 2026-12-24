@@ -41,7 +41,7 @@ describe('SpeciesAnnotationFilters', () => {
       'female',
       'male',
     ]);
-    expect(mockSelects.Sex.options[1].label).toMatch(/^Female \(1.?200\)$/);
+    expect(mockSelects.Sex.options[1].label).toBe('Female');
   });
 
   it('combines and clears choices', () => {
@@ -57,7 +57,7 @@ describe('SpeciesAnnotationFilters', () => {
     show('vitality:dead');
     expect(mockSelects['Alive or dead'].options).toEqual([
       { label: 'All', value: '' },
-      { label: 'Dead (0)', value: 'dead' },
+      { label: 'Dead', value: 'dead' },
     ]);
   });
 
