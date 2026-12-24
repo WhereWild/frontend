@@ -24,6 +24,7 @@ import { useScrollLock } from '@/context/ScrollLockContext';
 import { formatValue } from './model';
 import {
   buildDensitySamples,
+  extendDensitySamples,
   buildSelectionAreaPath,
   getDensityDomain,
   getSelectionBounds,
@@ -133,7 +134,13 @@ export function DensityChart({
   // in-progress selection", not a fresh one each frame (see
   // selectDensityRange's activeDragSessionRef).
   const dragSessionId = React.useRef(0);
-  const rawSamples = React.useMemo(() => buildDensitySamples(curve), [curve]);
+  const rawSamples = React.useMemo(() => {
+    const built = buildDensitySamples(curve);
+    // A bar that isn't there means nothing was observed there.
+    return isDiscrete
+      ? built
+      : extendDensitySamples(built, summary?.min, summary?.max);
+  }, [curve, isDiscrete, summary?.min, summary?.max]);
   const samples = React.useMemo(() => {
     if (!isDiscrete) return rawSamples;
     const effectiveWidth = chartWidth > 0 ? chartWidth : 360;

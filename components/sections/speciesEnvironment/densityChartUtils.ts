@@ -53,6 +53,33 @@ export const buildDensitySamples = (
   return samples;
 };
 
+/**
+ * Continues the curve to the real minimum and maximum. A huge taxon's curve is
+ * made from a sample of its observations, which can miss the few extreme ones:
+ * then it stops short of the values the chart is labelled with.
+ */
+export const extendDensitySamples = (
+  samples: DensitySamplePoint[],
+  min: number | null | undefined,
+  max: number | null | undefined,
+): DensitySamplePoint[] => {
+  if (samples.length < 2) return samples;
+  const first = samples[0].x;
+  const last = samples[samples.length - 1].x;
+  const step = (last - first) / (samples.length - 1);
+  // Next to nothing, but not nothing: there are observations out there.
+  const y = Number.MIN_VALUE;
+  const before =
+    min == null ? [] : [min, first - step].filter((x) => x >= min && x < first);
+  const after =
+    max == null ? [] : [last + step, max].filter((x) => x <= max && x > last);
+  return [
+    ...before.map((x) => ({ x, y })),
+    ...samples,
+    ...after.map((x) => ({ x, y })),
+  ];
+};
+
 /** Computes chart domain bounds and safe extents from density samples. */
 export const getDensityDomain = (
   samples: DensitySamplePoint[],
