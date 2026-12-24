@@ -405,7 +405,7 @@ describe('Map screen', () => {
           },
         ],
       },
-      ncep_gfs_open_meteo: {
+      gfs: {
         name: 'NCEP GFS',
         url: 'https://ncep.example/data',
         license: 'Public Domain',
@@ -489,7 +489,7 @@ describe('Map screen', () => {
 
   it('renders only the available NCEP DOI link when license URL is missing', () => {
     mockUseDataSources.mockReturnValueOnce({
-      ncep_gfs_open_meteo: {
+      gfs: {
         name: 'NCEP GFS',
         url: 'https://ncep.example/data',
         license: 'Public Domain',
@@ -514,7 +514,7 @@ describe('Map screen', () => {
 
   it('renders NCEP without citation links when neither DOI nor license URL is available', () => {
     mockUseDataSources.mockReturnValueOnce({
-      ncep_gfs_open_meteo: {
+      gfs: {
         name: 'NCEP GFS',
         url: 'https://ncep.example/data',
         license: 'Public Domain',
