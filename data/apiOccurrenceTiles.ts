@@ -4,7 +4,11 @@
 
 import { BACKEND_BASE, asRecord, fetchJsonOrThrow } from './apiShared';
 import { serializeExtraFilters } from './apiEnvironmentHelpers';
-import type { ExtraVariableFilter, SpeciesOccurrence } from './types';
+import type {
+  AnnotationCounts,
+  ExtraVariableFilter,
+  SpeciesOccurrence,
+} from './types';
 import type { TileCoord } from '@/utils/occurrenceTiles';
 
 export type OccurrenceTileFilters = {
@@ -42,6 +46,7 @@ export type OccurrenceTile = {
 export type OccurrenceSummary = {
   count: number;
   phenologyCounts: Record<string, number>;
+  annotationCounts: AnnotationCounts;
 };
 
 /** Tile bodies are column-oriented; see main.py's _occurrence_tile_payload. */
@@ -150,5 +155,6 @@ export async function fetchOccurrenceSummary(
       string,
       number
     >,
+    annotationCounts: asRecord(payload.annotation_counts) as AnnotationCounts,
   };
 }

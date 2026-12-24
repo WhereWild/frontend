@@ -38,12 +38,19 @@ describe('speciesDetailParser', () => {
 
   it('passes through the flags that turn on the tiled observation map', () => {
     const parsed = parseSpeciesApiDetail(
-      { large_taxon: true, occurrence_tiles: true },
+      {
+        large_taxon: true,
+        observation_count: 343263,
+        occurrence_tiles: true,
+        has_phenology: false,
+      },
       baseNormalized,
     );
 
     expect(parsed.large_taxon).toBe(true);
     expect(parsed.occurrence_tiles).toBe(true);
+    expect(parsed.observation_count).toBe(343263);
+    expect(parsed.has_phenology).toBe(false);
   });
 
   it('falls back to description pending and parses sections from profile when provided', () => {

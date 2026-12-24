@@ -12,6 +12,7 @@
 import { parseOverviewSectionsFromDetailSource } from './speciesOverviewParser';
 import type { SpeciesApiDetail, SpeciesApiNormalized } from './types';
 import { asRecord, toOptionalString } from './parsers/core';
+import { toFiniteNumber } from './parsers/environment/responses';
 
 const toFirstString = (...values: unknown[]): string | null => {
   for (const value of values) {
@@ -54,7 +55,10 @@ export const parseSpeciesApiDetail = (
     image_references: toFirstString(source.image_references, source.imageReferences),
     taxonomyPath: toFirstString(source.taxonomy_path, source.taxonomyPath),
     large_taxon: toOptionalBoolean(source.large_taxon),
+    observation_count: toFiniteNumber(source.observation_count) ?? undefined,
     occurrence_tiles: toOptionalBoolean(source.occurrence_tiles),
+    has_phenology: toOptionalBoolean(source.has_phenology),
+    has_annotations: toOptionalBoolean(source.has_annotations),
     heatmap: heatmapSource
       ? {
           available: toOptionalBoolean(heatmapSource.available),

@@ -90,8 +90,13 @@ import {
 } from 'react-native';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { SpeciesLocationFilters } from '@/components/sections/SpeciesLocationFilters';
+import { SpeciesAnnotationFilters } from '@/components/sections/SpeciesAnnotationFilters';
 import { SpeciesObservationFilters } from '@/components/sections/SpeciesObservationFilters';
-import { useOccurrenceTiles } from '@/hooks/species/useOccurrenceTiles';
+import { isAnnotationFilter } from '@/data/annotations';
+import {
+  MAX_DOTS,
+  useOccurrenceTiles,
+} from '@/hooks/species/useOccurrenceTiles';
 import { useSpeciesOccurrences } from '@/hooks/species/useSpeciesOccurrences';
 import { useSpeciesLocationFilters } from '@/hooks/species/useSpeciesLocationFilters';
 import { useSpeciesRouteLocationHydration } from '@/hooks/species/useSpeciesRouteLocationHydration';
@@ -235,7 +240,10 @@ export type SpeciesScreenData = Pick<
   | 'allObscured'
   | 'taxonRank'
   | 'largeTaxon'
+  | 'observationCount'
   | 'occurrenceTiles'
+  | 'hasPhenology'
+  | 'hasAnnotations'
 >;
 
 export const LOCATION_SEARCH_LIMIT = 500;
@@ -342,7 +350,10 @@ export default function Species({
     allObscured,
     taxonRank,
     largeTaxon,
+    observationCount,
     occurrenceTiles,
+    hasPhenology = true,
+    hasAnnotations = false,
   } = data;
   const colorScheme = useColorScheme();
   const mode = colorScheme === 'dark' ? 'dark' : 'light';
@@ -459,7 +470,9 @@ export default function Species({
 
   // Too big to load whole: the map fetches what's in view instead, if the
   // backend has the index for it.
-  const isTiled = Boolean(largeTaxon && occurrenceTiles);
+  const isTiled = Boolean(
+    occurrenceTiles && (largeTaxon || (observationCount ?? 0) > MAX_DOTS),
+  );
   const shouldRenderOccurrenceMap =
     Boolean(taxonId) && (!largeTaxon || isTiled);
   const isOccurrenceMapReadyToRender = shouldRenderObservationMapFrame({
@@ -543,7 +556,7 @@ export default function Species({
   });
 
   const wholeTaxon = useSpeciesOccurrences({
-    taxonId: largeTaxon ? undefined : taxonId,
+    taxonId: largeTaxon || isTiled ? undefined : taxonId,
     locationGid: finalLocationGid,
     phenology: selectedPhenology,
     startTimestamp,
@@ -564,6 +577,7 @@ export default function Species({
     loading: occurrenceLoading,
     error: occurrenceError,
     phenologyCounts,
+    annotationCounts,
     phenologyNoData,
   } = isTiled ? tiled : wholeTaxon;
 
@@ -575,11 +589,14 @@ export default function Species({
     if (appliedRoutePhenologyRef.current || !routePhenology) {
       return;
     }
-    if (phenologyCounts && routePhenology in phenologyCounts) {
+    if (
+      (hasAnnotations && isAnnotationFilter(routePhenology)) ||
+      (phenologyCounts && routePhenology in phenologyCounts)
+    ) {
       appliedRoutePhenologyRef.current = true;
       setSelectedPhenology(routePhenology);
     }
-  }, [routePhenology, phenologyCounts]);
+  }, [routePhenology, phenologyCounts, hasAnnotations]);
 
   // highlightObservation: deep-linked from /occurrence/{id} (see
   // app/occurrence/[id].tsx) — resolves the observation via the same
@@ -888,7 +905,7 @@ export default function Species({
 
   React.useEffect(() => {
     // Tiles carry their own values; this whole-taxon endpoint rejects large taxa.
-    if (!taxonId || !selectedVariableMeta?.id || largeTaxon) {
+    if (!taxonId || !selectedVariableMeta?.id || largeTaxon || isTiled) {
       setFetchedObservationValues(null);
       setVariableValuesLoading(false);
       return;
@@ -945,7 +962,7 @@ export default function Species({
     return () => {
       cancelled = true;
     };
-  }, [taxonId, selectedVariableMeta, units, largeTaxon]);
+  }, [taxonId, selectedVariableMeta, units, largeTaxon, isTiled]);
 
   // fetchedObservationValues (above) only covers this taxon's normal
   // ingested occurrences — a not-ingested highlighted observation
@@ -1583,17 +1600,28 @@ export default function Species({
                   onCountyChange={onCountyChange}
                 />
 
-                <SpeciesObservationFilters
-                  selectedPhenology={selectedPhenology}
-                  onPhenologyChange={setSelectedPhenology}
-                  phenologyCounts={phenologyCounts}
-                  disabled={largeTaxon && !isTiled}
-                />
+                {hasPhenology && (
+                  <SpeciesObservationFilters
+                    selectedPhenology={selectedPhenology}
+                    onPhenologyChange={setSelectedPhenology}
+                    phenologyCounts={phenologyCounts}
+                    disabled={largeTaxon && !isTiled}
+                  />
+                )}
+
+                {hasAnnotations && (
+                  <SpeciesAnnotationFilters
+                    selected={selectedPhenology}
+                    onChange={setSelectedPhenology}
+                    counts={annotationCounts}
+                    disabled={largeTaxon && !isTiled}
+                  />
+                )}
 
                 <SpeciesEnvironmentSection
                   taxonId={taxonId}
                   taxonRank={taxonRank}
-                  largeTaxon={largeTaxon}
+                  largeTaxon={largeTaxon || isTiled}
                   slicedByMap={isTiled}
                   slicedCount={tiled.slicedCount}
                   variableId={routeVariableId}

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import type {
+  AnnotationCounts,
   EnvironmentSliceParams,
   ExtraVariableFilter,
   SpeciesEnvironmentCategorySampleResponse,
@@ -335,5 +336,7 @@ export async function fetchSpeciesOccurrences(
     maxTimestamp:
       typeof payload.max_timestamp === 'number' ? payload.max_timestamp : null,
     phenologyCounts,
+    annotationCounts:
+      (payload.annotation_counts as AnnotationCounts | undefined) ?? null,
   };
 }

@@ -51,6 +51,9 @@ type SpeciesBasics = {
   taxon_rank?: string | null;
   large_taxon?: boolean;
   occurrence_tiles?: boolean;
+  observation_count?: number;
+  has_phenology?: boolean;
+  has_annotations?: boolean;
 };
 
 type SpeciesRouteParams = {
@@ -136,7 +139,10 @@ const buildSpeciesPageData = (
         ? payload.taxon_rank.toUpperCase()
         : null,
     largeTaxon: payload.large_taxon === true,
+    observationCount: payload.observation_count,
     occurrenceTiles: payload.occurrence_tiles === true,
+    hasPhenology: payload.has_phenology !== false,
+    hasAnnotations: payload.has_annotations === true,
   };
 };
 

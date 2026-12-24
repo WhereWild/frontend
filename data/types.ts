@@ -118,8 +118,13 @@ export type SpeciesPageData = SpeciesSummary & {
   allObscured?: boolean;
   taxonRank?: string | null;
   largeTaxon?: boolean;
+  observationCount?: number;
   /** The backend can serve this taxon's observations per map tile. */
   occurrenceTiles?: boolean;
+  /** Whether observations can have a phenology: only plants flower. */
+  hasPhenology?: boolean;
+  /** Life stage, sex, evidence, alive or dead: only animals have them. */
+  hasAnnotations?: boolean;
 };
 
 export type SpeciesEnvironmentSummary = {
@@ -249,7 +254,11 @@ export type SpeciesOccurrencesResult = {
   minTimestamp: number | null;
   maxTimestamp: number | null;
   phenologyCounts: Record<string, number> | null;
+  annotationCounts?: AnnotationCounts | null;
 };
+
+/** { annotation: { value: observations } }, e.g. { sex: { female: 12 } }. */
+export type AnnotationCounts = Record<string, Record<string, number>>;
 
 export type LocationSearchResult = {
   gid: string;
@@ -290,7 +299,10 @@ export type SpeciesApiDetail = SpeciesApiNormalized & {
   image_references?: string | null;
   taxonomyPath?: string | null;
   large_taxon?: boolean;
+  observation_count?: number;
   occurrence_tiles?: boolean;
+  has_phenology?: boolean;
+  has_annotations?: boolean;
   heatmap?: {
     available?: boolean;
     resolved_model_id?: string | null;
